@@ -5,6 +5,8 @@ import rateLimit from 'express-rate-limit'
 import morgan from 'morgan'
 import { config } from './config/env.js'
 import { checkDatabaseConnection, getDatabaseStatus } from './config/database.js'
+import authRoutes from './routes/auth.routes.js'
+import AppError from './utils/AppError.js'
 
 const app = express()
 
@@ -44,6 +46,8 @@ app.get('/api/health', (_request, response) => {
   })
 })
 
+app.use('/api/auth', authRoutes)
+
 app.get('/api/ready', async (_request, response) => {
   response.set('Cache-Control', 'no-store')
 
@@ -77,11 +81,32 @@ app.use((request, _response, next) => {
 })
 
 app.use((error, _request, response, _next) => {
-  const status = error.status && error.status >= 400 && error.status < 600 ? error.status : 500
-  response.status(status).json({
-    success: false,
-    error: status === 404 ? 'Endpoint not found' : 'Internal server error',
-  })
+  if (error?.status === 404) {
+    response.status(404).json({ success: false, error: 'Endpoint not found' })
+    return
+  }
+
+  if (error?.code === 11000) {
+    response.status(409).json({ success: false, code: 'EMAIL_ALREADY_EXISTS', message: 'An account with this email already exists.' })
+    return
+  }
+
+  if (error?.name === 'ValidationError') {
+    response.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: 'The request contains invalid fields.' })
+    return
+  }
+
+  if (error instanceof AppError) {
+    response.status(error.statusCode).json({
+      success: false,
+      code: error.code,
+      message: error.message,
+      ...(error.details ? { details: error.details } : {}),
+    })
+    return
+  }
+
+  response.status(500).json({ success: false, code: 'INTERNAL_SERVER_ERROR', message: 'An unexpected server error occurred.' })
 })
 
 export default app

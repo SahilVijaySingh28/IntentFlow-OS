@@ -3,6 +3,7 @@ import mongoose from 'mongoose'
 
 export const BUSINESS_TIME_ZONE = 'Asia/Kolkata'
 export const SEED_NAME = 'intentflow-os-step4-v1'
+export const DEFAULT_SEED_REFERENCE_TIMESTAMP = '2026-12-01T18:29:59.000Z'
 
 function mulberry32(seed) {
   let value = seed >>> 0
@@ -96,7 +97,7 @@ export function generateCustomers(random = mulberry32(20261202), count = 40) {
   })
 }
 
-export function generateOrders(products, customers, random = mulberry32(20261203), count = 300) {
+export function generateOrders(products, customers, random = mulberry32(20261203), count = 300, referenceTimestamp = DEFAULT_SEED_REFERENCE_TIMESTAMP) {
   const failureCodes = ['PAYMENT_TIMEOUT', 'PAYMENT_DECLINED', 'INSUFFICIENT_STOCK', 'INVALID_ADDRESS', 'SERVICE_UNAVAILABLE', 'UNKNOWN_ERROR']
   const failureReasons = {
     PAYMENT_TIMEOUT: 'Synthetic payment gateway timed out.',
@@ -106,12 +107,14 @@ export function generateOrders(products, customers, random = mulberry32(20261203
     SERVICE_UNAVAILABLE: 'Synthetic fulfillment service was unavailable.',
     UNKNOWN_ERROR: 'Synthetic payment processing error.',
   }
-  const seedDate = Date.UTC(2026, 11, 1, 18, 30)
+  const seedDate = new Date(referenceTimestamp).getTime()
+  if (!Number.isFinite(seedDate)) throw new Error('Invalid seed reference timestamp')
 
   return Array.from({ length: count }, (_, index) => {
     const isFailed = index < 40
     const ageDays = Math.floor(random() * 90)
-    const orderDate = new Date(seedDate - ageDays * 24 * 60 * 60 * 1000)
+    const rawOrderDate = seedDate - ageDays * 24 * 60 * 60 * 1000
+    const orderDate = new Date(Math.min(rawOrderDate, seedDate))
     const customer = customers[index % customers.length]
     const itemCount = 1 + Math.floor(random() * 3)
     const items = []
@@ -165,11 +168,11 @@ export function generateOrders(products, customers, random = mulberry32(20261203
       } else if (statusIndex === 4 || statusIndex === 5) {
         status = 'cancelled'
         paymentStatus = index % 2 === 0 ? 'refunded' : 'paid'
-        cancelledAt = new Date(orderDate.getTime() + (1 + index % 3) * 24 * 60 * 60 * 1000)
+        cancelledAt = new Date(Math.min(orderDate.getTime() + (1 + index % 3) * 24 * 60 * 60 * 1000, seedDate))
       } else {
         status = 'delivered'
         paymentStatus = 'paid'
-        completedAt = new Date(orderDate.getTime() + (2 + index % 5) * 24 * 60 * 60 * 1000)
+        completedAt = new Date(Math.min(orderDate.getTime() + (2 + index % 5) * 24 * 60 * 60 * 1000, seedDate))
       }
     }
 
@@ -199,9 +202,9 @@ export function generateOrders(products, customers, random = mulberry32(20261203
   })
 }
 
-export function generateSeedData() {
+export function generateSeedData(referenceTimestamp = DEFAULT_SEED_REFERENCE_TIMESTAMP) {
   const products = generateProducts()
   const customers = generateCustomers()
-  const orders = generateOrders(products, customers)
+  const orders = generateOrders(products, customers, mulberry32(20261203), 300, referenceTimestamp)
   return { products, customers, orders }
 }

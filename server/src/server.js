@@ -7,7 +7,7 @@ async function start() {
   let server
 
   try {
-    config = loadConfig({ requireMongoUri: true })
+    config = loadConfig({ requireMongoUri: true, requireAuthSecret: true })
     await connectDatabase({ config })
 
     const { default: app } = await import('./app.js')

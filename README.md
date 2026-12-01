@@ -16,9 +16,9 @@ IntentFlow OS is an intent-based web navigation system that converts natural-lan
 
 ## Current development status
 
-Step 4 database models and synthetic seed data are implemented. The backend has centralized configuration, Mongoose connection lifecycle management, health/readiness endpoints, graceful shutdown, seven core Mongoose models, and repeatable synthetic business data.
+Steps 4 and 5 are implemented: database models, synthetic seed data, JWT authentication and role-based authorization are available. The backend has centralized configuration, Mongoose connection lifecycle management, health/readiness endpoints, graceful shutdown, seven core Mongoose models, and repeatable synthetic business data.
 
-Authentication APIs, authorization middleware, business REST APIs, dashboard analytics, Gemini integration and workflow execution are not implemented yet.
+Business REST APIs, dashboard analytics, Gemini integration and workflow execution are not implemented yet.
 
 ## Prerequisites
 
@@ -78,6 +78,15 @@ Server variables:
 - `SEED_MANAGER_PASSWORD=`
 - `SEED_EMPLOYEE_PASSWORD=`
 - `ALLOW_PRODUCTION_SEED=false`
+- `JWT_SECRET=`
+- `JWT_EXPIRES_IN=2h`
+- `JWT_ISSUER=intentflow-os`
+- `JWT_AUDIENCE=intentflow-os-api`
+- `BCRYPT_ROUNDS=12`
+- `ALLOW_PUBLIC_REGISTRATION=false`
+- `AUTH_RATE_LIMIT_WINDOW_MS=900000`
+- `AUTH_LOGIN_RATE_LIMIT_MAX=15`
+- `AUTH_REGISTER_RATE_LIMIT_MAX=5`
 
 Client variables:
 
@@ -130,6 +139,31 @@ Production seeding is rejected unless `ALLOW_PRODUCTION_SEED=true` and `MONGODB_
 Do not run the seed script automatically during server startup.
 
 For schema relationships, validation rules, index strategy and synthetic data characteristics, see [docs/database-design.md](docs/database-design.md).
+
+## Authentication endpoints
+
+- `POST /api/auth/register` - ordinary employee registration when public registration is enabled
+- `POST /api/auth/login` - active-account login with JWT access token
+- `GET /api/auth/me` - authenticated profile and current permissions
+
+Registration is disabled by default. Public registration cannot assign admin or manager roles. Authentication responses are not cached.
+
+Logout is implemented on the frontend by clearing the access token because this step uses stateless JWT access tokens. Existing tokens remain valid until expiry or account deactivation/signing-secret change.
+
+## Demo account provisioning
+
+Set `SEED_DEMO_USERS=true` and configure `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_PASSWORD` and `SEED_EMPLOYEE_PASSWORD` privately in `server/.env`. Each password must meet the shared 12-character, 72-byte validation rules.
+
+```powershell
+cd server
+npm run db:seed:users
+```
+
+This command creates only the reserved admin, manager and employee demo accounts. It does not reseed business data or overwrite existing passwords or roles.
+
+Do not put demo passwords or JWT secrets in the public README or `VITE_*` frontend variables.
+
+For authentication flows and permissions, see [docs/authentication-and-authorization.md](docs/authentication-and-authorization.md).
 
 ## API endpoints
 

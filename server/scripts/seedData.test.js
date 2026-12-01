@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { generateSeedData } from './seedData.js'
+import { generateSeedData, generateOrders } from './seedData.js'
 
 describe('deterministic seed data', () => {
   it('generates the expected business counts', () => {
@@ -47,6 +47,31 @@ describe('deterministic seed data', () => {
       expect(order.subtotalPaise).toBe(subtotal)
       expect(order.totalAmountPaise).toBe(order.subtotalPaise + order.taxPaise + order.shippingPaise - order.discountPaise)
       expect(order.orderDate.getTime()).toBeLessThanOrEqual(Date.UTC(2026, 11, 1, 18, 30))
+    }
+  })
+
+  it('clamps seed timestamps at the Asia/Kolkata midnight boundary', () => {
+    const reference = '2026-12-01T18:29:59.000Z'
+    const first = generateSeedData(reference)
+    const second = generateSeedData(reference)
+
+    expect(first).toEqual(second)
+    for (const order of first.orders) {
+      expect(order.orderDate.getTime()).toBeLessThanOrEqual(new Date(reference).getTime())
+      if (order.completedAt) expect(order.completedAt.getTime()).toBeLessThanOrEqual(new Date(reference).getTime())
+      if (order.cancelledAt) expect(order.cancelledAt.getTime()).toBeLessThanOrEqual(new Date(reference).getTime())
+    }
+  })
+
+  it('supports an early-morning reference without future business records', () => {
+    const reference = '2026-12-01T02:30:00.000Z'
+    const { products, customers } = generateSeedData(reference)
+    const orders = generateOrders(products, customers, undefined, 300, reference)
+
+    for (const order of orders) {
+      expect(order.orderDate.getTime()).toBeLessThanOrEqual(new Date(reference).getTime())
+      if (order.completedAt) expect(order.completedAt.getTime()).toBeLessThanOrEqual(new Date(reference).getTime())
+      if (order.cancelledAt) expect(order.cancelledAt.getTime()).toBeLessThanOrEqual(new Date(reference).getTime())
     }
   })
 

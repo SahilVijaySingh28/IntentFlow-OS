@@ -89,6 +89,46 @@ describe('IntentFlow OS API', () => {
     expect(response.status).toBe(200)
   })
 
+  it('registration is disabled by default', async () => {
+    const response = await request(app).post('/api/auth/register').send({
+      name: 'Demo Employee',
+      email: 'employee@example.com',
+      password: 'Strong-Passphrase-2026',
+    })
+
+    expect(response.status).toBe(403)
+    expect(response.body.code).toBe('REGISTRATION_DISABLED')
+  })
+
+  it('registration rejects privilege escalation fields', async () => {
+    const response = await request(app).post('/api/auth/register').send({
+      name: 'Attacker',
+      email: 'attacker@example.com',
+      password: 'Strong-Passphrase-2026',
+      role: 'admin',
+    })
+
+    expect(response.status).toBe(400)
+    expect(response.body.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('login request validation rejects malformed input', async () => {
+    const response = await request(app).post('/api/auth/login').send({
+      email: 'invalid-email',
+      password: 'x',
+    })
+
+    expect(response.status).toBe(400)
+    expect(response.body.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('authenticated profile endpoint rejects missing tokens', async () => {
+    const response = await request(app).get('/api/auth/me')
+
+    expect(response.status).toBe(401)
+    expect(response.body.code).toBe('AUTHENTICATION_REQUIRED')
+  })
+
   it('unknown endpoints return HTTP 404', async () => {
     const response = await request(app).get('/api/does-not-exist')
 

@@ -20,14 +20,19 @@ const environmentSchema = z.object({
   SEED_MANAGER_PASSWORD: z.string().optional().transform((value) => value?.trim() || undefined),
   SEED_EMPLOYEE_PASSWORD: z.string().optional().transform((value) => value?.trim() || undefined),
   ALLOW_PRODUCTION_SEED: z.enum(['true', 'false']).default('false'),
+  JWT_EXPIRES_IN: z.string().regex(/^[1-9][0-9]*[smhd]$/),
+  JWT_ISSUER: z.string().trim().min(1).max(120),
+  JWT_AUDIENCE: z.string().trim().min(1).max(120),
+  BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(14),
+  ALLOW_PUBLIC_REGISTRATION: z.enum(['true', 'false']).default('false'),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600000),
+  AUTH_LOGIN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100),
+  AUTH_REGISTER_RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(100),
 })
 
 let cachedConfig
 
-export function loadConfig({ requireMongoUri = false } = {}) {
-  if (cachedConfig && (!requireMongoUri || cachedConfig.mongodbUri)) {
-    return cachedConfig
-  }
+export function loadConfig({ requireMongoUri = false, requireAuthSecret = false } = {}) {
 
   const source = {
     PORT: process.env.PORT ?? '5000',
@@ -46,6 +51,14 @@ export function loadConfig({ requireMongoUri = false } = {}) {
     SEED_MANAGER_PASSWORD: process.env.SEED_MANAGER_PASSWORD,
     SEED_EMPLOYEE_PASSWORD: process.env.SEED_EMPLOYEE_PASSWORD,
     ALLOW_PRODUCTION_SEED: process.env.ALLOW_PRODUCTION_SEED ?? 'false',
+    JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN ?? '2h',
+    JWT_ISSUER: process.env.JWT_ISSUER ?? 'intentflow-os',
+    JWT_AUDIENCE: process.env.JWT_AUDIENCE ?? 'intentflow-os-api',
+    BCRYPT_ROUNDS: process.env.BCRYPT_ROUNDS ?? '12',
+    ALLOW_PUBLIC_REGISTRATION: process.env.ALLOW_PUBLIC_REGISTRATION ?? 'false',
+    AUTH_RATE_LIMIT_WINDOW_MS: process.env.AUTH_RATE_LIMIT_WINDOW_MS ?? '900000',
+    AUTH_LOGIN_RATE_LIMIT_MAX: process.env.AUTH_LOGIN_RATE_LIMIT_MAX ?? '15',
+    AUTH_REGISTER_RATE_LIMIT_MAX: process.env.AUTH_REGISTER_RATE_LIMIT_MAX ?? '5',
   }
 
   const parsed = environmentSchema.safeParse(source)
@@ -68,6 +81,14 @@ export function loadConfig({ requireMongoUri = false } = {}) {
     throw new Error('MONGODB_URI is required to start the application server')
   }
 
+  if (requireAuthSecret) {
+    const secret = parsed.data.JWT_SECRET
+    const placeholders = ['change-me', 'replace-me', 'jwt-secret', 'supersecret', 'secret']
+    if (!secret || secret.length < 32 || placeholders.includes(secret.toLowerCase())) {
+      throw new Error('JWT_SECRET must contain at least 32 bytes of secret material and cannot be a known placeholder')
+    }
+  }
+
   cachedConfig = {
     port: parsed.data.PORT,
     nodeEnv: parsed.data.NODE_ENV,
@@ -83,6 +104,15 @@ export function loadConfig({ requireMongoUri = false } = {}) {
     seedManagerPassword: parsed.data.SEED_MANAGER_PASSWORD,
     seedEmployeePassword: parsed.data.SEED_EMPLOYEE_PASSWORD,
     allowProductionSeed: parsed.data.ALLOW_PRODUCTION_SEED === 'true',
+    jwtSecret: parsed.data.JWT_SECRET,
+    jwtExpiresIn: parsed.data.JWT_EXPIRES_IN,
+    jwtIssuer: parsed.data.JWT_ISSUER,
+    jwtAudience: parsed.data.JWT_AUDIENCE,
+    bcryptRounds: parsed.data.BCRYPT_ROUNDS,
+    allowPublicRegistration: parsed.data.ALLOW_PUBLIC_REGISTRATION === 'true',
+    authRateLimitWindowMs: parsed.data.AUTH_RATE_LIMIT_WINDOW_MS,
+    authLoginRateLimitMax: parsed.data.AUTH_LOGIN_RATE_LIMIT_MAX,
+    authRegisterRateLimitMax: parsed.data.AUTH_REGISTER_RATE_LIMIT_MAX,
   }
 
   return cachedConfig
