@@ -15,6 +15,11 @@ const environmentSchema = z.object({
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000),
   JWT_SECRET: z.string().optional().transform((value) => value?.trim() || undefined),
   GEMINI_API_KEY: z.string().optional().transform((value) => value?.trim() || undefined),
+  SEED_DEMO_USERS: z.enum(['true', 'false']).default('false'),
+  SEED_ADMIN_PASSWORD: z.string().optional().transform((value) => value?.trim() || undefined),
+  SEED_MANAGER_PASSWORD: z.string().optional().transform((value) => value?.trim() || undefined),
+  SEED_EMPLOYEE_PASSWORD: z.string().optional().transform((value) => value?.trim() || undefined),
+  ALLOW_PRODUCTION_SEED: z.enum(['true', 'false']).default('false'),
 })
 
 let cachedConfig
@@ -36,6 +41,11 @@ export function loadConfig({ requireMongoUri = false } = {}) {
     SHUTDOWN_TIMEOUT_MS: process.env.SHUTDOWN_TIMEOUT_MS ?? '10000',
     JWT_SECRET: process.env.JWT_SECRET,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    SEED_DEMO_USERS: process.env.SEED_DEMO_USERS ?? 'false',
+    SEED_ADMIN_PASSWORD: process.env.SEED_ADMIN_PASSWORD,
+    SEED_MANAGER_PASSWORD: process.env.SEED_MANAGER_PASSWORD,
+    SEED_EMPLOYEE_PASSWORD: process.env.SEED_EMPLOYEE_PASSWORD,
+    ALLOW_PRODUCTION_SEED: process.env.ALLOW_PRODUCTION_SEED ?? 'false',
   }
 
   const parsed = environmentSchema.safeParse(source)
@@ -68,6 +78,11 @@ export function loadConfig({ requireMongoUri = false } = {}) {
     dbMaxPoolSize: parsed.data.DB_MAX_POOL_SIZE,
     dbMinPoolSize: parsed.data.DB_MIN_POOL_SIZE,
     shutdownTimeoutMs: parsed.data.SHUTDOWN_TIMEOUT_MS,
+    seedDemoUsers: parsed.data.SEED_DEMO_USERS === 'true',
+    seedAdminPassword: parsed.data.SEED_ADMIN_PASSWORD,
+    seedManagerPassword: parsed.data.SEED_MANAGER_PASSWORD,
+    seedEmployeePassword: parsed.data.SEED_EMPLOYEE_PASSWORD,
+    allowProductionSeed: parsed.data.ALLOW_PRODUCTION_SEED === 'true',
   }
 
   return cachedConfig

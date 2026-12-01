@@ -16,9 +16,9 @@ IntentFlow OS is an intent-based web navigation system that converts natural-lan
 
 ## Current development status
 
-Step 3 database configuration is implemented. The backend has centralized configuration, Mongoose connection lifecycle management, health/readiness endpoints, and graceful shutdown. MongoDB Atlas credentials remain to be configured locally.
+Step 4 database models and synthetic seed data are implemented. The backend has centralized configuration, Mongoose connection lifecycle management, health/readiness endpoints, graceful shutdown, seven core Mongoose models, and repeatable synthetic business data.
 
-Authentication, business models, sample data, Gemini integration and workflow execution are not implemented yet.
+Authentication APIs, authorization middleware, business REST APIs, dashboard analytics, Gemini integration and workflow execution are not implemented yet.
 
 ## Prerequisites
 
@@ -73,6 +73,11 @@ Server variables:
 - `SHUTDOWN_TIMEOUT_MS=10000`
 - `JWT_SECRET=`
 - `GEMINI_API_KEY=`
+- `SEED_DEMO_USERS=false`
+- `SEED_ADMIN_PASSWORD=`
+- `SEED_MANAGER_PASSWORD=`
+- `SEED_EMPLOYEE_PASSWORD=`
+- `ALLOW_PRODUCTION_SEED=false`
 
 Client variables:
 
@@ -109,6 +114,22 @@ npm run db:check
 ```
 
 This command connects to the configured database, performs a lightweight ping, reports the configured database name, and disconnects safely.
+
+## Seed and inspect synthetic data
+
+```powershell
+cd server
+npm run db:seed
+npm run db:inspect
+```
+
+The seed is deterministic and repeatable. It uses stable seed identifiers and `$setOnInsert` upserts, so a repeated run does not create duplicate records or overwrite existing records. The seed writes 50 products, 40 customers and 300 synthetic orders. It creates no workflows, action logs or reports.
+
+Production seeding is rejected unless `ALLOW_PRODUCTION_SEED=true` and `MONGODB_DB_NAME=intentflow_os`. Demo users are disabled unless `SEED_DEMO_USERS=true`; when enabled, all three demo passwords must be explicitly configured and contain at least 12 characters.
+
+Do not run the seed script automatically during server startup.
+
+For schema relationships, validation rules, index strategy and synthetic data characteristics, see [docs/database-design.md](docs/database-design.md).
 
 ## API endpoints
 
