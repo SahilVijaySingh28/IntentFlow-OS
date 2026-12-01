@@ -1,34 +1,42 @@
 @import "tailwindcss";
 
 :root {
+  --bg: #080d18;
+  --sidebar: #0d1424;
+  --card: #111b2e;
+  --surface: #172237;
+  --border: #243247;
+  --hover: rgba(148, 163, 184, 0.10);
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
   font-family: "Segoe UI", sans-serif;
-  color: #f1f5f9;
-  background: #070b18;
+  color: var(--text);
+  background: var(--bg);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-* {
-  box-sizing: border-box;
+:root[data-theme="light"] {
+  --bg: #f8fafc;
+  --sidebar: #ffffff;
+  --card: #ffffff;
+  --surface: #f1f5f9;
+  --border: #e2e8f0;
+  --hover: rgba(71, 85, 105, 0.08);
+  --text: #0f172a;
+  --text-muted: #475569;
 }
 
-html {
-  min-width: 320px;
-  min-height: 100%;
-  background: #070b18;
-}
+* { box-sizing: border-box; }
 
-body {
-  min-width: 320px;
-  min-height: 100vh;
-  margin: 0;
-}
+html { min-width: 320px; min-height: 100%; background: var(--bg); }
+body { min-width: 320px; min-height: 100vh; margin: 0; }
+button, input, textarea, select { font: inherit; }
+button, a { outline-offset: 3px; }
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid #6366f1; }
 
-button,
-input,
-textarea,
-select {
-  font: inherit;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }

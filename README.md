@@ -16,9 +16,9 @@ IntentFlow OS is an intent-based web navigation system that converts natural-lan
 
 ## Current development status
 
-Steps 4 and 5 are implemented: database models, synthetic seed data, JWT authentication and role-based authorization are available. The backend has centralized configuration, Mongoose connection lifecycle management, health/readiness endpoints, graceful shutdown, seven core Mongoose models, and repeatable synthetic business data.
+Steps 4, 5 and 6 are implemented: database models, synthetic seed data, JWT authentication and role-based authorization are available. The backend has centralized configuration, Mongoose connection lifecycle management, health/readiness endpoints, graceful shutdown, seven core Mongoose models, and repeatable synthetic business data.
 
-Business REST APIs, dashboard analytics, Gemini integration and workflow execution are not implemented yet.
+Business REST APIs, dashboard analytics, Gemini integration and workflow execution are not implemented yet. Business pages currently provide permission-aware development-stage shells.
 
 ## Prerequisites
 
@@ -139,6 +139,20 @@ Production seeding is rejected unless `ALLOW_PRODUCTION_SEED=true` and `MONGODB_
 Do not run the seed script automatically during server startup.
 
 For schema relationships, validation rules, index strategy and synthetic data characteristics, see [docs/database-design.md](docs/database-design.md).
+
+## Frontend architecture
+
+The React application uses React Router, Zustand, Axios and Tailwind CSS. It includes login, session restoration, protected and permission routes, responsive sidebar navigation, theme management, profile data, a future intent palette and development-stage business page shells.
+
+```powershell
+cd client
+npm run test
+npm run lint
+npm run build
+npm run dev
+```
+
+Frontend authentication tests use mocks and do not access MongoDB. For the frontend architecture, route hierarchy and session security decisions, see [docs/frontend-architecture.md](docs/frontend-architecture.md).
 
 ## Authentication endpoints
 
