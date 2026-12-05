@@ -6,6 +6,7 @@ import morgan from 'morgan'
 import { config } from './config/env.js'
 import { checkDatabaseConnection, getDatabaseStatus } from './config/database.js'
 import authRoutes from './routes/auth.routes.js'
+import dashboardRoutes from './routes/dashboard.routes.js'
 import AppError from './utils/AppError.js'
 
 const app = express()
@@ -47,6 +48,7 @@ app.get('/api/health', (_request, response) => {
 })
 
 app.use('/api/auth', authRoutes)
+app.use('/api/dashboard', dashboardRoutes)
 
 app.get('/api/ready', async (_request, response) => {
   response.set('Cache-Control', 'no-store')

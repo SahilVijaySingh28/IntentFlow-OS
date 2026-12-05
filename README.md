@@ -16,9 +16,9 @@ IntentFlow OS is an intent-based web navigation system that converts natural-lan
 
 ## Current development status
 
-Steps 4, 5 and 6 are implemented: database models, synthetic seed data, JWT authentication and role-based authorization are available. The backend has centralized configuration, Mongoose connection lifecycle management, health/readiness endpoints, graceful shutdown, seven core Mongoose models, and repeatable synthetic business data.
+Steps 4, 5, 6 and 7 are implemented: database models, synthetic seed data, JWT authentication, role-based authorization, the authenticated frontend shell and database-backed dashboard analytics are available.
 
-Business REST APIs, dashboard analytics, Gemini integration and workflow execution are not implemented yet. Business pages currently provide permission-aware development-stage shells.
+The dashboard provides protected date-range analytics, previous-period comparisons, delivered-and-paid sales, order and payment distributions, failed-order analysis, inventory snapshots, historical top products and recent orders. Gemini integration, workflow execution and order/inventory mutations are not implemented yet.
 
 ## Prerequisites
 
@@ -184,6 +184,11 @@ For authentication flows and permissions, see [docs/authentication-and-authoriza
 - `GET /` - API running status
 - `GET /api/health` - Express liveness; does not depend on MongoDB
 - `GET /api/ready` - Database readiness; returns 503 when MongoDB is unavailable
+- `GET /api/dashboard/overview` - Protected database-backed analytics overview; requires `dashboard:read`
+
+Dashboard ranges are `today`, `yesterday`, `last_7_days`, `last_30_days`, `last_90_days`, `this_month`, `last_month`, `all_time`, and `custom`. Custom ranges use `startDate=YYYY-MM-DD` and `endDate=YYYY-MM-DD`.
+
+Realized sales means delivered and paid orders, attributed to `completedAt`, and measured in integer paise using `totalAmountPaise`. Inventory health is a current snapshot: active products with stock greater than reorder level are healthy, stock greater than zero and less than or equal to reorder level is low, and stock equal to zero is out of stock.
 
 ## Database troubleshooting
 

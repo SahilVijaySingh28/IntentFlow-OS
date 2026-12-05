@@ -129,6 +129,13 @@ describe('IntentFlow OS API', () => {
     expect(response.body.code).toBe('AUTHENTICATION_REQUIRED')
   })
 
+  it('dashboard overview rejects missing authentication', async () => {
+    const response = await request(app).get('/api/dashboard/overview?range=last_30_days')
+
+    expect(response.status).toBe(401)
+    expect(response.body.code).toBe('AUTHENTICATION_REQUIRED')
+  })
+
   it('unknown endpoints return HTTP 404', async () => {
     const response = await request(app).get('/api/does-not-exist')
 

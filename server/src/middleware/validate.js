@@ -7,7 +7,8 @@ export function validateRequest(schema, source = 'body') {
       const fields = parsed.error.issues.map((issue) => issue.path.join('.')).filter(Boolean)
       return next(new AppError(400, 'VALIDATION_ERROR', 'The request contains invalid fields.', { fields }))
     }
-    request[source] = parsed.data
+    if (source === 'query') request.validatedQuery = parsed.data
+    else request[source] = parsed.data
     next()
   }
 }
