@@ -17,7 +17,12 @@ export function formatPercent(value) {
 
 export function formatDate(value, options = {}) {
   if (!value) return '—'
-  return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', ...options }).format(new Date(value))
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  const formatOptions = Object.keys(options).length
+    ? { timeZone: 'Asia/Kolkata', ...options }
+    : { timeZone: 'Asia/Kolkata', dateStyle: 'medium' }
+  return new Intl.DateTimeFormat('en-IN', formatOptions).format(date)
 }
 
 export function formatDateTime(value) {
@@ -26,5 +31,5 @@ export function formatDateTime(value) {
 }
 
 export function statusLabel(status) {
-  return String(status || '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpper())
+  return String(status || '').replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
 }

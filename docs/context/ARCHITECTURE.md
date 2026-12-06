@@ -15,7 +15,7 @@ Browser
   Express 5 API
   Routes -> validation/middleware -> controllers -> services/policies -> Mongoose
        |                                  |
-       | Socket.IO (dependency/planned)   +-- bcrypt/JWT utilities
+       | Realtime transport (later)      +-- bcrypt/JWT utilities
        v                                  |
   Future realtime clients                 v
                                    MongoDB Atlas / MongoDB
@@ -33,20 +33,20 @@ The repository is a single Git project with independent `client/` and `server/` 
 | HTTP | Axios | Shared API client, bearer token attachment, timeouts, status/error behavior. |
 | UI utilities | Lucide React, React Hot Toast, Recharts | Icons/toasts installed; Recharts is for planned analytics. |
 | Reports | jsPDF, jsPDF-AutoTable | Installed for planned report output; report workflow is not implemented. |
-| Realtime | Socket.IO and Socket.IO Client | Dependencies are installed, but realtime product behavior is not implemented. |
+| Realtime | Removed unused direct Socket.IO dependencies | Realtime product behavior is not implemented; no direct Socket.IO package remains. |
 | Backend | Node.js, Express 5 | REST application with independent startup and testable app module. |
 | Persistence | MongoDB Atlas, Mongoose 9 | Document database and schema/index/validation layer. |
 | Validation | Zod | Backend environment and request validation. |
 | Authentication | bcryptjs, jsonwebtoken | Password hashing and HS256 JWT access tokens. |
 | Security/operations | Helmet, CORS, express-rate-limit, Morgan | HTTP security headers, origin control, throttling, and request logging. |
 | AI | `@google/genai` | Installed dependency and `GEMINI_API_KEY` placeholder only; no model calls or prompt flow yet. |
-| Tests | Vitest, Supertest, Testing Library, jsdom, user-event | Backend isolated tests and frontend store/route/interaction tests. |
+| Tests | Vitest, Supertest, Testing Library, jsdom, user-event | Backend isolated tests and frontend dashboard/order/store/route/interaction tests. |
 
 ## Frontend Architecture
 
 - `client/src/App.jsx`: initializes authentication and UI theme, mounts `BrowserRouter`, route tree, and toast notifications.
 - `client/src/routes/`: `AppRoutes`, protected/public route guards, permission guard, and route tests.
-- `client/src/pages/`: login, optional registration, profile, forbidden/not-found, dashboard and development-stage business pages.
+- `client/src/pages/`: login, optional registration, profile, forbidden/not-found, database-backed dashboard and functional Orders page; inventory/customer/report/workflow pages remain development-stage shells.
 - `client/src/components/layout/`: authenticated app shell, responsive sidebar, and header/profile controls.
 - `client/src/components/common/`: shared status/loading elements, including system status.
 - `client/src/components/intent/`: keyboard-openable intent palette foundation; submitting/executing an intent is disabled.
@@ -63,9 +63,9 @@ Tokens are kept in `sessionStorage` for prototype session restoration; they surv
 - `server/src/server.js`: validates startup config, connects to MongoDB, imports the Express app, starts listening, and wires graceful shutdown.
 - `server/src/app.js`: Express middleware, health/readiness endpoints, API router registration, 404 handling, and centralized JSON errors.
 - `server/src/config/`: Zod-validated environment configuration and MongoDB connection/readiness lifecycle.
-- `server/src/routes/`: endpoint declarations; current business routes are not implemented.
+- `server/src/routes/`: endpoint declarations; authentication, dashboard analytics and order management routes are implemented; later business routes remain pending.
 - `server/src/controllers/`: HTTP request/response orchestration.
-- `server/src/services/`: business operations; currently authentication service is implemented.
+- `server/src/services/`: business operations; authentication, reusable dashboard/analytics and reusable order services are implemented.
 - `server/src/middleware/`: auth, authorization, validation, and auth rate limiters.
 - `server/src/policies/`: explicit permission and resource ownership policies.
 - `server/src/validators/`: request schemas, currently authentication.
@@ -105,8 +105,13 @@ Implemented endpoints:
 - `POST /api/auth/register`: employee-only public registration when explicitly enabled.
 - `POST /api/auth/login`: validate credentials, authenticate active user, update last login, return access token and permissions.
 - `GET /api/auth/me`: authenticate bearer token, reload current user from MongoDB, return sanitized profile and current permissions.
+- `GET /api/dashboard/overview`: protected Asia/Kolkata analytics overview requiring `dashboard:read`.
+- `GET /api/orders`: protected paginated order search/filter/sort requiring `orders:read`.
+- `GET /api/orders/:id`: protected order details requiring `orders:read`.
+- `PATCH /api/orders/:id/status`: protected fulfillment transition requiring `orders:update`.
+- `POST /api/orders/:id/cancel`: administrator-only cancellation requiring `orders:cancel`.
 
-Errors use stable JSON error codes for auth paths. Auth responses are not cached. Business CRUD, dashboard, report, workflow execution, and AI endpoints are not implemented.
+Errors use stable JSON application codes. Protected responses avoid public caching. Report, inventory/customer CRUD, workflow execution and AI endpoints remain unimplemented.
 
 ## Authentication and Authorization
 

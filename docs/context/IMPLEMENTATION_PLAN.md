@@ -4,7 +4,7 @@
 
 The original numbered step prompts were pasted into the conversation as attachments, but the saved transcript only contains placeholders such as `Pasted text #1`; it does not contain the attachment text. Consequently, the exact original plan, all original substeps, and original acceptance wording are not recoverable in this workspace. The step sequence below preserves milestones confirmed by surviving transcript summaries, README, code, and the latest handoff. Any elaboration beyond those milestones is labeled **reconstructed acceptance guidance**, not original prompt text. Do not claim this is a verbatim or complete copy of the missing source plan.
 
-Known order from available evidence: Step 2 scaffold -> Step 3 database connection/readiness -> Step 4 data models/seeding -> Step 5 authentication/authorization -> Step 6 authenticated frontend shell -> Step 7 dashboard analytics. Step 1 title/scope and exact later ordering are unavailable.
+Known order from available evidence: Step 2 scaffold -> Step 3 database connection/readiness -> Step 4 data models/seeding -> Step 5 authentication/authorization -> Step 6 authenticated frontend shell -> Step 7 dashboard analytics -> Step 8 order management. Step 1 title/scope and exact later ordering are unavailable.
 
 ## Milestone Status
 
@@ -56,17 +56,23 @@ Known order from available evidence: Step 2 scaffold -> Step 3 database connecti
 
 ### Step 7 - Dashboard analytics
 
-- **Status:** Pending; next planned numbered milestone only when explicitly authorized by the user.
-- **Confirmed title:** The compacted conversation summary says a future prompt can begin "Step 7 dashboard analytics." The exact source prompt and substeps are unavailable.
-- **Dependencies:** Steps 3-6 provide database data, user permissions, and frontend shell; any dashboard API should use backend authorization and existing data invariants.
-- **Reconstructed acceptance guidance (not original):** dashboard displays meaningful operational summaries from real API data; date/time grouping respects the documented `Asia/Kolkata` business timezone; loading/empty/error states are handled; metric aggregation is server-authorized and tested; role visibility follows permissions; no fabricated live metrics.
-- **Do not begin Step 7 under the context-preservation request.** Wait for the user's next numbered prompt.
+- **Status:** Completed.
+- **Confirmed scope:** Protected overview API, reusable analytics service, Asia/Kolkata ranges, previous-period comparisons, realized-sales and order metrics, sales/status/failure charts, inventory snapshot, top products and recent orders.
+- **Key result:** 85 backend tests and 17 frontend tests were used across later verification checkpoints. Client and server dependency audits reached zero advisories after unused Socket.IO removal.
+- **Known fixes:** Dashboard requests now normalize blank date parameters and wait for authenticated state. Chart dates use component-level Intl options rather than mixing `dateStyle` with month/day options.
+
+### Step 8 - Order management
+
+- **Status:** Completed.
+- **Confirmed scope:** Paginated/searchable/filterable/sortable order listing, detail drawer, permitted customer projections, status updates, separate administrator cancellation, `__v` optimistic concurrency and manual ActionLog audit integration.
+- **Verification:** Live listing/filter counts returned 300 total, 40 failed and 7 insufficient-stock failures. Employee status update and sensitive fields, plus manager cancellation, were verified by role.
+- **Remaining boundary:** No inventory mutation, payment/refund processing, customer management, report generation, Gemini integration, action registry or workflow execution.
 
 ## Later Product Work - Sequence Not Recoverable
 
 The source prompts did not preserve enough information to assign authoritative step numbers or exact ordering to these features. Keep them pending and do not collapse or omit them from the product vision:
 
-- Business REST APIs and functional Orders, Inventory, and Customers experiences.
+- Business REST APIs and functional Inventory and Customers experiences.
 - Reports (including planned PDF/CSV capabilities).
 - Gemini-backed intent interpretation and clarification.
 - A constrained action registry and permission-aware workflow planner/executor.

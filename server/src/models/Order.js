@@ -34,6 +34,7 @@ const orderSchema = new mongoose.Schema({
   orderDate: { type: Date, required: true },
   completedAt: Date,
   cancelledAt: Date,
+  cancellationReason: { type: String, trim: true, maxlength: 500 },
   seedKey: { type: String, trim: true, maxlength: 120, index: true },
 }, { timestamps: true, collection: 'orders' })
 
@@ -88,6 +89,9 @@ orderSchema.pre('validate', function validateOrderConsistency() {
   }
   if (this.status === 'cancelled' && !this.cancelledAt) {
     this.invalidate('cancelledAt', 'Cancelled orders require a cancellation timestamp')
+  }
+  if (this.status !== 'cancelled' && this.cancellationReason) {
+    this.invalidate('cancellationReason', 'Cancellation reason is only valid for cancelled orders')
   }
   if (this.cancelledAt && this.cancelledAt < this.orderDate) {
     this.invalidate('cancelledAt', 'Cancellation timestamp cannot precede the order date')

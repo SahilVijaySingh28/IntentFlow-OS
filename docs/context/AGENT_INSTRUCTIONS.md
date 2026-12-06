@@ -11,7 +11,7 @@
 ## Scope and Product Boundaries
 
 - Implement one explicitly requested numbered step at a time, in the established order.
-- Step 6 is completed. Step 7 dashboard analytics is next, but must not begin without explicit user authorization.
+- Steps 6, 7 and 8 are completed. A next step exists only after an explicit numbered prompt or user-authorized scope.
 - Do not silently remove, simplify, reorder, or replace planned product features.
 - Do not add business modules, analytics, report functionality, Gemini calls, action registry, or workflow execution when the authorized task is context documentation only or limited to an earlier step.
 - Preserve the existing React/Vite SPA, Express/Mongoose backend, MongoDB Atlas data, JWT/RBAC decisions, and separate client/server packages unless the user explicitly approves an architecture change.
@@ -50,10 +50,10 @@
 
 ## Working With the Plan
 
-- The milestone sequence recoverable from project evidence is Step 2 scaffold, Step 3 MongoDB connection/readiness, Step 4 models/seeding, Step 5 authentication/RBAC, Step 6 authenticated frontend shell, Step 7 dashboard analytics.
+- The milestone sequence recoverable from project evidence is Step 2 scaffold, Step 3 MongoDB connection/readiness, Step 4 models/seeding, Step 5 authentication/RBAC, Step 6 authenticated frontend shell, Step 7 dashboard analytics, Step 8 order management.
 - Step 1 and the exact full original step/substep text are unavailable. Later feature ordering is also unavailable. The context docs label proposed acceptance criteria as reconstructed guidance; do not promote them to original requirements.
-- Before beginning Step 7, obtain the user's original prompt if available. If they choose to proceed from reconstructed scope, state the assumptions and keep the work limited to dashboard analytics.
-- Keep pending modules visible in the plan: business APIs/orders/inventory/customers, reports, Gemini intent interpretation, constrained action registry/planner/executor, verification/audit and realtime work.
+- Before beginning a future numbered step, obtain or preserve the user's exact prompt if available. Clearly label reconstructed scope and do not advance inventory, customer, report or AI features by inference.
+- Keep pending modules visible in the plan: inventory/customer APIs and UI, reports, Gemini intent interpretation, constrained action registry/planner/executor, verification/audit and realtime work. Orders and dashboard are already implemented.
 
 ## Documentation-Only Requests
 

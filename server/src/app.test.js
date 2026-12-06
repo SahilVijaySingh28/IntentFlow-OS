@@ -129,6 +129,20 @@ describe('IntentFlow OS API', () => {
     expect(response.body.code).toBe('AUTHENTICATION_REQUIRED')
   })
 
+  it('order listing rejects missing authentication', async () => {
+    const response = await request(app).get('/api/orders')
+
+    expect(response.status).toBe(401)
+    expect(response.body.code).toBe('AUTHENTICATION_REQUIRED')
+  })
+
+  it('order detail rejects missing authentication', async () => {
+    const response = await request(app).get('/api/orders/507f1f77bcf86cd799439011')
+
+    expect(response.status).toBe(401)
+    expect(response.body.code).toBe('AUTHENTICATION_REQUIRED')
+  })
+
   it('dashboard overview rejects missing authentication', async () => {
     const response = await request(app).get('/api/dashboard/overview?range=last_30_days')
 

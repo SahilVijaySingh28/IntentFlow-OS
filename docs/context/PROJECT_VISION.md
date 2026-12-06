@@ -27,7 +27,7 @@ This document distinguishes:
 - Model the business records and workflow/audit data needed by later application steps.
 - Make workflow actions secure and verifiable rather than allowing unrestricted natural-language execution.
 - Preserve a strict step-by-step development sequence; do not jump ahead to later features without an explicit user request.
-- Stop at Step 6 until a new numbered development prompt authorizes the next step.
+- Implement only explicitly authorized numbered steps. Steps 7 and 8 are completed; future work must wait for a new numbered prompt.
 
 ### Inferred from the architecture and codebase
 
@@ -56,17 +56,19 @@ The exact industry, organization size, and original persona wording were not ava
 - MongoDB schemas for users, products, customers, orders, workflows, action logs, and reports.
 - Deterministic synthetic product/customer/order seed data and separately controlled demo-user provisioning.
 - Health and database readiness endpoints, environment validation, graceful shutdown, and database inspection/check scripts.
+- Database-backed dashboard analytics with Asia/Kolkata date ranges, previous-period comparisons, Recharts visualizations and permission-aware sections.
+- Functional order listing, server pagination/search/filtering/sorting, order details, safe customer projections, status transitions, administrator cancellation and optimistic `__v` concurrency protection.
+- Manual append-oriented order mutation audit records and URL-backed selected/filter state in the frontend.
 
-### Future product capabilities evidenced by routes, models, README, or the Step 7 summary
+### Future product capabilities evidenced by routes, models, README, or implemented step summaries
 
-- Dashboard analytics.
-- Business APIs and functional UI for orders, inventory, and customers.
+- Business APIs and functional UI for inventory and customers.
 - Reports, including PDF/CSV-oriented report metadata or output.
 - Intent interpretation, clarification/confirmation, bounded planning, controlled action dispatch, execution verification, retries/cancellation, and workflow/action history.
 - Gemini integration through the Google GenAI SDK.
-- Realtime updates through Socket.IO where needed.
+- Realtime updates through a later verified transport if required; the unused direct Socket.IO dependencies were removed during the Step 8 baseline cleanup.
 
-These are future capabilities, not current implementations. Their exact original acceptance criteria and sequencing beyond Step 7 are unavailable.
+These are future capabilities, not current implementations. Dashboard and Order scopes are confirmed by implemented code. Their exact original acceptance criteria and sequencing beyond Step 8 are unavailable.
 
 ## Non-Functional Requirements
 
@@ -89,13 +91,13 @@ The following are evidenced by code/docs or are explicit project constraints; wh
 
 ## Expected Final Product
 
-A secure, responsive web application for business operations, with conventional role-aware screens and a natural-language intent interface. The intended end state is that authorized users can describe an objective, review/clarify/confirm the resulting plan, execute only permitted actions through controlled services, verify changes, and inspect durable workflow/audit history. Dashboard, business modules, reports, live updates, and AI/workflow execution remain pending.
+A secure, responsive web application for business operations, with conventional role-aware screens and a natural-language intent interface. The intended end state is that authorized users can describe an objective, review/clarify/confirm the resulting plan, execute only permitted actions through controlled services, verify changes, and inspect durable workflow/audit history. Dashboard analytics and order management are implemented. Inventory/customer modules, reports, live updates and AI/workflow execution remain pending.
 
 ## Constraints Preserved From the Conversation
 
-- The latest scope was **context preservation only**: create the five `docs/context/` documents and verify them.
-- Do not implement features, edit application code, change architecture, or begin the next numbered step in this task.
-- The immediately preceding development request was to complete Step 6 only. Do not add business modules or AI execution until explicitly requested.
+- Preserve completed Steps 7 and 8: dashboard analytics and order management.
+- Do not implement inventory mutations, customer management, reports, Gemini integration, an action registry or workflow execution without an explicitly authorized next numbered step.
+- Context documentation is an operational handoff; implementation status must distinguish verified code from unavailable original prompt text.
 - Preserve the original feature scope and implementation order; do not remove, simplify, or silently replace planned features.
 - Clearly separate known original context from inference. Call out missing source text rather than inventing it.
 - Never disclose real database connection strings, demo passwords, JWT secrets, or other credentials in docs or reports.

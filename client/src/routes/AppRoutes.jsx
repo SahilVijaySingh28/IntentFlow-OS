@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import Login from '../pages/Login.jsx'
 import Register from '../pages/Register.jsx'
 import Dashboard from '../pages/Dashboard.jsx'
+import Orders from '../pages/Orders.jsx'
 import Profile from '../pages/Profile.jsx'
 import DevelopmentPage from '../pages/DevelopmentPage.jsx'
 import Forbidden from '../pages/Forbidden.jsx'
@@ -24,7 +25,7 @@ export default function AppRoutes() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
           <Route path="/dashboard" element={<Dashboard />} />
-          <Route element={<PermissionRoute allOf={['orders:read']} />}><Route path="/orders" element={<Page title="Orders" description="Order management is scheduled for a later development step." />} /></Route>
+          <Route element={<PermissionRoute allOf={['orders:read']} />}><Route path="/orders" element={<Orders />} /></Route>
           <Route element={<PermissionRoute allOf={['inventory:read']} />}><Route path="/inventory" element={<Page title="Inventory" description="Inventory management is scheduled for a later development step." />} /></Route>
           <Route element={<PermissionRoute allOf={['customers:read']} />}><Route path="/customers" element={<Page title="Customers" description="Customer management is scheduled for a later development step." />} /></Route>
           <Route element={<PermissionRoute anyOf={['reports:read_own','reports:read_all','reports:generate']} />}><Route path="/reports" element={<Page title="Reports" description="Report generation is scheduled for a later development step." />} /></Route>
