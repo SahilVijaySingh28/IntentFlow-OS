@@ -3,6 +3,7 @@ export const WORKFLOW_STATUSES = Object.freeze([
   'planning',
   'awaiting_clarification',
   'awaiting_confirmation',
+  'awaiting_client',
   'running',
   'completed',
   'partially_completed',
@@ -17,6 +18,7 @@ export const WORKFLOW_STEP_STATUSES = Object.freeze([
   'failed',
   'skipped',
   'awaiting_confirmation',
+  'awaiting_client',
 ])
 
 export const AUDIT_EVENT_TYPES = Object.freeze([

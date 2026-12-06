@@ -5,6 +5,7 @@ import Dashboard from '../pages/Dashboard.jsx'
 import Orders from '../pages/Orders.jsx'
 import Inventory from '../pages/Inventory.jsx'
 import Reports from '../pages/Reports.jsx'
+import Workflows from '../pages/Workflows.jsx'
 import Profile from '../pages/Profile.jsx'
 import DevelopmentPage from '../pages/DevelopmentPage.jsx'
 import Forbidden from '../pages/Forbidden.jsx'
@@ -31,7 +32,7 @@ export default function AppRoutes() {
           <Route element={<PermissionRoute allOf={['inventory:read']} />}><Route path="/inventory" element={<Inventory />} /></Route>
           <Route element={<PermissionRoute allOf={['customers:read']} />}><Route path="/customers" element={<Page title="Customers" description="Customer management is scheduled for a later development step." />} /></Route>
           <Route element={<PermissionRoute anyOf={['reports:read_own','reports:read_all','reports:generate']} />}><Route path="/reports" element={<Reports />} /></Route>
-          <Route element={<PermissionRoute anyOf={['workflows:read_own','workflows:read_all']} />}><Route path="/workflows" element={<Page title="Workflows" description="Workflow planning and execution are scheduled for later development steps." />} /></Route>
+          <Route element={<PermissionRoute anyOf={['workflows:read_own','workflows:read_all']} />}><Route path="/workflows" element={<Workflows />} /></Route>
           <Route element={<PermissionRoute anyOf={['audit:read_own','audit:read_all']} />}><Route path="/action-history" element={<Page title="Action History" description="Auditable action history is scheduled for a later development step." />} /></Route>
           <Route path="/profile" element={<Profile />} />
           <Route path="/403" element={<Forbidden />} />

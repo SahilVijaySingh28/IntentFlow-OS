@@ -27,7 +27,7 @@ This document distinguishes:
 - Model the business records and workflow/audit data needed by later application steps.
 - Make workflow actions secure and verifiable rather than allowing unrestricted natural-language execution.
 - Preserve a strict step-by-step development sequence; do not jump ahead to later features without an explicit user request.
-- Implement only explicitly authorized numbered steps. Steps 7, 8, 9 and 10 are completed; future work must wait for a new numbered prompt.
+- Implement only explicitly authorized numbered steps. Steps 7, 8, 9, 10 and 11 are completed; future work must wait for a new numbered prompt.
 
 ### Inferred from the architecture and codebase
 

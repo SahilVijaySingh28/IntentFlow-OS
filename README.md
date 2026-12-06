@@ -143,7 +143,7 @@ Do not run the seed script automatically during server startup.
 
 For schema relationships, validation rules, index strategy and synthetic data characteristics, see [docs/database-design.md](docs/database-design.md).
 
-For implementation details, see [docs/inventory-management.md](docs/inventory-management.md), [docs/report-generation.md](docs/report-generation.md), [docs/business-capabilities.md](docs/business-capabilities.md), [docs/action-registry.md](docs/action-registry.md), and [docs/intent-interpretation.md](docs/intent-interpretation.md).
+For implementation details, see [docs/inventory-management.md](docs/inventory-management.md), [docs/report-generation.md](docs/report-generation.md), [docs/business-capabilities.md](docs/business-capabilities.md), [docs/action-registry.md](docs/action-registry.md), [docs/intent-interpretation.md](docs/intent-interpretation.md), [docs/workflow-planner.md](docs/workflow-planner.md), and [docs/execution-engine.md](docs/execution-engine.md).
 
 ## Frontend architecture
 
@@ -203,6 +203,12 @@ For authentication flows and permissions, see [docs/authentication-and-authoriza
 - `GET /api/reports/:id` - Retrieve an authorized report; rechecks ownership and permissions
 - `POST /api/intents/interpret` - Interpret a natural-language objective without executing business mutations; requires `intents:execute`
 - `GET /api/intents/capabilities` - Return sanitized registered action metadata; requires `intents:execute`
+- `POST /api/workflows/plan` - Generate and persist a validated executable workflow; requires `intents:execute`
+- `GET /api/workflows` - List authorized workflows
+- `GET /api/workflows/:id` - Retrieve authorized workflow details
+- `POST /api/workflows/:id/confirm` - Approve or reject exact server confirmation
+- `POST /api/workflows/:id/execute` - Atomically start or continue a workflow
+- `POST /api/workflows/:id/cancel` - Prevent unstarted workflow steps from executing
 
 Dashboard ranges are `today`, `yesterday`, `last_7_days`, `last_30_days`, `last_90_days`, `this_month`, `last_month`, `all_time`, and `custom`. Custom ranges use `startDate=YYYY-MM-DD` and `endDate=YYYY-MM-DD`.
 

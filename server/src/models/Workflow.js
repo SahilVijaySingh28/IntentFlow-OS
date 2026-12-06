@@ -18,6 +18,8 @@ const workflowStepSchema = new mongoose.Schema({
   maxAttempts: { type: Number, required: true, default: 3, min: 1, validate: Number.isInteger },
   estimatedCost: { type: Number, required: true, default: 0, min: 0 },
   requiresConfirmation: { type: Boolean, required: true, default: false },
+  mutatesState: { type: Boolean, required: true, default: false },
+  executionTarget: { type: String, required: true, enum: ['backend', 'frontend'], default: 'backend' },
   resultSummary: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
   error: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
   startedAt: Date,

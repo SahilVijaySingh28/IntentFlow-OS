@@ -2,10 +2,10 @@
 
 ## Status Snapshot
 
-- **Completed scope:** Steps 6, 7, 8, 9 and 10.
+- **Completed scope:** Steps 6, 7, 8, 9, 10 and 11.
 - **Current implementation:** Authenticated shell, database dashboard analytics, order management, inventory/product comparison, reports/PDF export and read-only hybrid intent interpretation with a trusted action registry.
-- **Next planned milestone:** Dynamic workflow planning, permission validation and action execution.
-- **Future boundary:** Customer CRUD, dynamic workflow planning/execution, action verification/retries, audit UI and realtime behavior remain pending. Step 10 interpretation infrastructure is implemented without execution.
+- **Next planned milestone:** React Router/Zustand frontend command execution and browser-state verification.
+- **Future boundary:** Customer CRUD, browser command execution/acknowledgment, advanced recovery and realtime behavior remain pending. Step 11 workflow planning/execution infrastructure is implemented.
 - **Verification freshness:** Historical Step 6/7 results are retained below; latest backend/frontend checkpoints and live API checks in this handoff are dated Dec 6, 2026. Development servers may require restarting after environment changes.
 
 ## Implemented So Far
@@ -52,6 +52,9 @@
 - Step 10 backend: `server/src/actions/all.actions.js`, `server/src/engine/actionRegistry.js`, `server/src/engine/intentSchemas.js`, `server/src/engine/localIntentParser.js`, `server/src/engine/geminiInterpreter.js`, `server/src/engine/intentInterpreter.js`, `server/src/engine/contextResolver.js`, `server/src/engine/intentValidator.js`, `server/src/controllers/intent.controller.js`, `server/src/routes/intent.routes.js`, `server/src/validators/intent.validators.js`, `server/src/config/env.js`, `server/src/app.js`.
 - Step 10 frontend: `client/src/services/intent.service.js`, `client/src/stores/intentStore.js`, `client/src/components/intent/IntentResultPanel.jsx`, updated `IntentCommandBar.jsx` and auth-store logout clearing.
 - Step 10 documentation: `docs/action-registry.md`, `docs/intent-interpretation.md`, updated README and context files.
+- Step 11 backend: `server/src/engine/factStore.js`, `goalResolver.js`, `workflowPlanner.js`, `workflowValidator.js`, `permissionEngine.js`, `confirmationEngine.js`, `executionEngine.js`, `stateVerifier.js`, `step11.test.js`, `services/workflow.service.js`, `services/audit.service.js`, `controllers/workflow.controller.js`, `routes/workflow.routes.js`, `validators/workflow.validators.js`, updated workflow model/constants, action handlers and app route mounting.
+- Step 11 frontend: `client/src/services/workflow.service.js`, `client/src/stores/workflowStore.js`, `client/src/pages/Workflows.jsx`, updated intent palette, routes and auth cleanup.
+- Step 11 documentation: `docs/workflow-planner.md`, `docs/execution-engine.md`, updated README and context files.
 
 ## Important Files and Responsibilities
 
@@ -98,10 +101,10 @@
 
 - Repository branch: `main`.
 - Git worktree: clean before the documentation update; no application source, package, database, environment, or runtime configuration files were changed during this verification session.
-- Backend: `npm test` passed 99 tests across 13 test files.
+- Backend: `npm test` passed 104 tests across 14 test files.
 - Frontend: `npm test` passed 19 tests across 7 test files.
 - Frontend: `npm run lint` passed.
-- Frontend: `npm run build` passed with 3094 modules transformed. Vite reported only a large-chunk advisory for the generated JavaScript bundle.
+- Frontend: `npm run build` passed with 3097 modules transformed. Vite reported only a large-chunk advisory for the generated JavaScript bundle.
 - Documentation-only edit in this session: the project context handoff is being refreshed with the observed verification status and unchanged next-step boundary.
 
 ### Previously reported live and historical verification
@@ -149,7 +152,7 @@ Step 10 added interpretation and registered capability metadata only. It does no
 - Remaining business REST API coverage beyond dashboard, order, inventory and report management.
 - Advanced reports, scheduled reports and server-side binary storage.
 - Gemini intent interpretation is implemented as optional interpretation infrastructure; provider access is not currently confirmed.
-- Safe workflow planning/execution remains pending.
+- Browser-side workflow command execution and acknowledgment remain pending; backend workflow planning/execution is implemented.
 - Clarification/confirmation UX tied to actual actions.
 - Action verification/retry/cancel flows and audit UI integration.
 - Realtime product behavior; direct Socket.IO packages were removed.

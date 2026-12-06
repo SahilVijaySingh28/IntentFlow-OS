@@ -83,12 +83,18 @@ Known order from available evidence: Step 2 scaffold -> Step 3 database connecti
 - **Implementation boundary:** No workflow execution, no Gemini-triggered mutations and no paid provider billing.
 - **Verification:** Backend 99 tests passed across 13 files; frontend 19 tests passed across 7 files. Frontend lint and production build passed; server and client npm audits reported zero vulnerabilities. MongoDB connectivity passed. Live compound interpretation returned local structured goals and 30 capability metadata actions.
 
+### Step 11 - Dynamic Workflow Planning and Secure Action Execution
+
+- **Status:** Implemented; live browser mutation verification remains pending.
+- **Confirmed scope:** Dynamic DAG planning, fact/goal resolution, cost-aware optimization, workflow validation, permission/confirmation engines, persistent workflows, atomic execution claims, registered backend handlers, state verification, audit records and workflow APIs/UI.
+- **Implementation boundary:** Browser-side command execution and acknowledgment remain for the next step.
+
 ### Latest Context Verification
 
 - **Status:** Read-only verification and documentation refresh completed.
 - **Implementation changes:** None. No application, package, database, environment or runtime configuration files were changed during the verification session.
 - **Repository state:** `main` with a clean worktree before the documentation update.
-- **Next milestone:** Dynamic workflow planning, permission validation and actual registered-action execution, after an explicit numbered prompt or user-authorized scope.
+- **Next milestone:** Browser-side workflow command execution and acknowledgment, after an explicit numbered prompt or user-authorized scope.
 
 ## Later Product Work - Sequence Not Recoverable
 

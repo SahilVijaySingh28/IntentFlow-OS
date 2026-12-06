@@ -3,6 +3,7 @@ import { clearStoredSession, getStoredToken, setStoredToken } from '../utils/sto
 import * as authService from '../services/auth.service.js'
 import { getApiError } from '../services/api.js'
 import { useIntentStore } from './intentStore.js'
+import { useWorkflowStore } from './workflowStore.js'
 
 let initializationPromise = null
 let loginSequence = 0
@@ -32,6 +33,7 @@ export const useAuthStore = create((set, get) => ({
       if (sequence !== loginSequence) return null
       setStoredToken(data.accessToken)
       useIntentStore.getState().clear()
+      useWorkflowStore.getState().clear()
       set({
         user: data.user,
         permissions: data.user.permissions || [],
@@ -112,6 +114,7 @@ export const useAuthStore = create((set, get) => ({
   logout: () => {
     loginSequence += 1
     useIntentStore.getState().clear()
+    useWorkflowStore.getState().clear()
     clearStoredSession()
     set({ user: null, permissions: [], isAuthenticated: false, isInitializing: false, isLoading: false, sessionStatus: 'unauthenticated', error: null })
   },
@@ -121,6 +124,7 @@ export const useAuthStore = create((set, get) => ({
     if (!state.isAuthenticated) return
     loginSequence += 1
     useIntentStore.getState().clear()
+    useWorkflowStore.getState().clear()
     clearStoredSession()
     set({ user: null, permissions: [], isAuthenticated: false, isLoading: false, sessionStatus: 'expired', error: null })
   },
