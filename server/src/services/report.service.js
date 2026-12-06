@@ -1,0 +1,146 @@
+import crypto from 'node:crypto'
+import mongoose from 'mongoose'
+import Report from '../models/Report.js'
+import Order from '../models/Order.js'
+import AppError from '../utils/AppError.js'
+import { buildDateRange } from '../utils/dateRange.js'
+import { getSalesSummary, getTopProducts, getFailureAnalysis } from './analytics.service.js'
+import { getInventoryHealth, getLowStockProducts, compareProducts } from './product.service.js'
+import { requireReportGenerate, requireReportPermission, requireReportAccess, canRetrieveReport } from '../policies/report.policy.js'
+
+function reportNumber() {
+  return `IFR-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
+}
+
+function snapshotSize(summary) {
+  return Buffer.byteLength(JSON.stringify(summary), 'utf8')
+}
+
+export async function generateReport(input, authContext, referenceTime = new Date()) {
+  requireReportGenerate(authContext)
+  const filters = input.filters || {}
+  let summary
+  let recordCount = 0
+
+  if (input.reportType === 'sales' || input.reportType === 'failed_orders') {
+    const { range, comparisonRange } = buildDateRange(filters, referenceTime)
+    if (input.reportType === 'sales') {
+      if (!authContext.permissions?.includes('analytics:read') || !authContext.permissions?.includes('orders:read')) {
+        throw new AppError(403, 'FORBIDDEN', 'The underlying sales data permission is unavailable.')
+      }
+      const sales = await getSalesSummary(range, comparisonRange, authContext)
+      const topProducts = await getTopProducts(range, authContext)
+      summary = { range, comparisonRange, sales, topProducts, syntheticData: true }
+      recordCount = sales?.deliveredPaidOrderCount || 0
+    } else {
+      if (!authContext.permissions?.includes('orders:read')) {
+        throw new AppError(403, 'FORBIDDEN', 'The underlying order data permission is unavailable.')
+      }
+      const failure = await getFailureAnalysis(range, comparisonRange, authContext)
+      const failedOrders = await Order.find({ status: 'failed', orderDate: { $gte: new Date(range.start), $lt: new Date(range.end) } })
+        .select('orderNumber orderDate failureCode failureReason totalAmountPaise')
+        .sort({ orderDate: -1, orderNumber: 1 })
+        .limit(100)
+        .lean()
+      summary = {
+        range,
+        comparisonRange,
+        totalMatchingOrders: failure ? await Order.countDocuments({ orderDate: { $gte: new Date(range.start), $lt: new Date(range.end) } }) : 0,
+        failedOrderCount: failure?.totalFailed || 0,
+        failedOrderRatePercent: failure?.failedOrderRatePercent ?? null,
+        failureCodeDistribution: failure?.codes || [],
+        recordedFailureExplanations: failedOrders.slice(0, 50).map((order) => ({
+          orderNumber: order.orderNumber,
+          failureCode: order.failureCode || 'UNKNOWN_ERROR',
+          failureReason: order.failureReason || null,
+          attemptedOrderValuePaise: order.totalAmountPaise,
+        })),
+        attemptedOrderValuePaise: failure?.attemptedOrderValuePaise || 0,
+        syntheticData: true,
+      }
+      recordCount = failure?.totalFailed || 0
+    }
+  } else if (input.reportType === 'inventory' || input.reportType === 'low_stock') {
+    const health = await getInventoryHealth(authContext)
+    const products = await getLowStockProducts({ category: filters.category, limit: 100 }, authContext)
+    summary = {
+      generatedAt: referenceTime.toISOString(),
+      activeProductCount: health.activeProductCount,
+      healthyStockCount: health.healthyStockCount,
+      lowStockCount: health.lowStockCount,
+      outOfStockCount: health.outOfStockCount,
+      reorderNeededCount: health.reorderNeededCount,
+      productsRequiringRestocking: input.reportType === 'low_stock' ? products : products,
+      syntheticData: true,
+      snapshot: true,
+    }
+    recordCount = input.reportType === 'low_stock' ? products.length : health.activeProductCount
+  } else if (input.reportType === 'product_comparison') {
+    if (!filters.productIds) throw new AppError(400, 'VALIDATION_ERROR', 'Comparison reports require product identifiers.')
+    if (new Set(filters.productIds).size !== filters.productIds.length) throw new AppError(400, 'VALIDATION_ERROR', 'Duplicate product identifiers are not allowed.')
+    const comparison = await compareProducts(filters.productIds, authContext)
+    summary = { generatedAt: referenceTime.toISOString(), ...comparison, syntheticData: true }
+    recordCount = comparison.products.length
+  }
+
+  if (!summary || snapshotSize(summary) > 32 * 1024) {
+    throw new AppError(400, 'REPORT_SNAPSHOT_TOO_LARGE', 'The report snapshot exceeds the safe storage limit.')
+  }
+
+  const report = await Report.create({
+    reportNumber: reportNumber(),
+    userId: new mongoose.Types.ObjectId(authContext.userId),
+    workflowId: authContext.workflowId && mongoose.Types.ObjectId.isValid(authContext.workflowId) ? authContext.workflowId : undefined,
+    title: input.reportType === 'failed_orders' ? 'Failed Orders Report' : input.reportType === 'sales' ? 'Sales Report' : input.reportType === 'inventory' ? 'Inventory Report' : input.reportType === 'low_stock' ? 'Low Stock Report' : 'Product Comparison Report',
+    reportType: input.reportType,
+    format: input.format,
+    filters,
+    summary,
+    recordCount,
+    status: 'completed',
+    generatedAt: referenceTime,
+  })
+  return serializeReport(report, authContext)
+}
+
+export function serializeReport(report, authContext) {
+  return {
+    id: String(report._id),
+    reportNumber: report.reportNumber,
+    title: report.title,
+    reportType: report.reportType,
+    format: report.format,
+    status: report.status,
+    recordCount: report.recordCount,
+    generatedAt: report.generatedAt,
+    createdAt: report.createdAt,
+    filters: report.filters || {},
+    summary: report.summary || {},
+    workflowId: report.workflowId ? String(report.workflowId) : null,
+  }
+}
+
+export async function listReports(filters, authContext) {
+  requireReportPermission(authContext, 'reports:read_own')
+  const query = {}
+  if (!authContext.permissions.includes('reports:read_all')) query.userId = new mongoose.Types.ObjectId(authContext.userId)
+  if (filters.reportType) query.reportType = filters.reportType
+  if (filters.status) query.status = filters.status
+
+  const [reports, totalRecords] = await Promise.all([
+    Report.find(query).sort({ createdAt: -1, reportNumber: 1 }).skip((filters.page - 1) * filters.limit).limit(filters.limit).lean(),
+    Report.countDocuments(query),
+  ])
+  return {
+    reports: reports.map((report) => serializeReport(report, authContext)),
+    pagination: { page: filters.page, limit: filters.limit, totalRecords, totalPages: totalRecords ? Math.ceil(totalRecords / filters.limit) : 0 },
+  }
+}
+
+export async function getReportById(reportId, authContext) {
+  if (!mongoose.Types.ObjectId.isValid(reportId)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid report identifier.')
+  const report = await Report.findById(reportId).lean()
+  if (!report) throw new AppError(404, 'REPORT_NOT_FOUND', 'The requested report does not exist.')
+  requireReportAccess(authContext, report)
+  return serializeReport(report, authContext)
+}

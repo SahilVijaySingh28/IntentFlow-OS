@@ -8,7 +8,13 @@ import { checkDatabaseConnection, getDatabaseStatus } from './config/database.js
 import authRoutes from './routes/auth.routes.js'
 import dashboardRoutes from './routes/dashboard.routes.js'
 import orderRoutes from './routes/order.routes.js'
+import productRoutes from './routes/product.routes.js'
+import reportRoutes from './routes/report.routes.js'
+import intentRoutes from './routes/intent.routes.js'
+import { registerApplicationActions } from './actions/all.actions.js'
 import AppError from './utils/AppError.js'
+
+registerApplicationActions()
 
 const app = express()
 
@@ -51,6 +57,9 @@ app.get('/api/health', (_request, response) => {
 app.use('/api/auth', authRoutes)
 app.use('/api/dashboard', dashboardRoutes)
 app.use('/api/orders', orderRoutes)
+app.use('/api/products', productRoutes)
+app.use('/api/reports', reportRoutes)
+app.use('/api/intents', intentRoutes)
 
 app.get('/api/ready', async (_request, response) => {
   response.set('Cache-Control', 'no-store')

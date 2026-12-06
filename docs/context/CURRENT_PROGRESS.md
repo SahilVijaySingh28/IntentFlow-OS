@@ -2,10 +2,10 @@
 
 ## Status Snapshot
 
-- **Completed scope:** Steps 6, 7 and 8.
-- **Current implementation:** Authenticated shell, database dashboard analytics and functional order management.
-- **Next planned milestone:** Unavailable; start only the next explicitly numbered prompt or a user-authorized scope.
-- **Future boundary:** Inventory/customer modules, reports, Gemini intents, action registry/workflow execution and realtime behavior remain pending.
+- **Completed scope:** Steps 6, 7, 8, 9 and 10.
+- **Current implementation:** Authenticated shell, database dashboard analytics, order management, inventory/product comparison, reports/PDF export and read-only hybrid intent interpretation with a trusted action registry.
+- **Next planned milestone:** Dynamic workflow planning, permission validation and action execution.
+- **Future boundary:** Customer CRUD, dynamic workflow planning/execution, action verification/retries, audit UI and realtime behavior remain pending. Step 10 interpretation infrastructure is implemented without execution.
 - **Verification freshness:** Historical Step 6/7 results are retained below; latest backend/frontend checkpoints and live API checks in this handoff are dated Dec 6, 2026. Development servers may require restarting after environment changes.
 
 ## Implemented So Far
@@ -37,7 +37,7 @@
 - Intent command palette foundation supports keyboard opening/closing and examples but does not execute requests.
 - Dashboard and Orders destinations are implemented. Inventory, customer, report, workflow and action-history destinations remain development-stage shells.
 
-## Step 7 and Step 8 Change Record
+## Step 7, Step 8 and Step 9 Change Record
 
 - Dashboard analytics files: `server/src/constants/analytics.js`, `server/src/controllers/dashboard.controller.js`, `server/src/routes/dashboard.routes.js`, `server/src/services/dashboard.service.js`, `server/src/services/analytics.service.js`, `server/src/utils/dateRange.js`, `server/src/validators/analytics.validators.js`, `client/src/hooks/useDashboard.js`, `client/src/services/dashboard.service.js`, `client/src/pages/Dashboard.jsx`, `client/src/utils/formatters.js`, `docs/dashboard-analytics.md`.
 - Order management files: `server/src/controllers/order.controller.js`, `server/src/routes/order.routes.js`, `server/src/services/order.service.js`, `server/src/policies/order.policy.js`, `server/src/utils/orderTransitions.js`, `server/src/validators/order.validators.js`, `client/src/hooks/useOrders.js`, `client/src/pages/Orders.jsx`, `client/src/services/order.service.js`, `docs/order-management.md`.
@@ -46,6 +46,12 @@
 - Dependency cleanup: removed unused direct `socket.io` and `socket.io-client` dependencies; both package audits reached zero advisories.
 - Dashboard fixes: blank date normalization, authenticated-fetch gating, incomplete custom-range fallback and safe Intl chart date formatting.
 - Order fixes: blank optional query normalization, strict unknown-field/mass-assignment rejection, custom-date controls and JSX syntax repair.
+- Step 9 backend: `server/src/controllers/product.controller.js`, `server/src/routes/product.routes.js`, `server/src/services/product.service.js`, `server/src/policies/product.policy.js`, `server/src/validators/product.validators.js`, `server/src/controllers/report.controller.js`, `server/src/routes/report.routes.js`, `server/src/services/report.service.js`, `server/src/policies/report.policy.js`, `server/src/validators/report.validators.js`.
+- Step 9 frontend: `client/src/pages/Inventory.jsx`, `client/src/pages/Reports.jsx`, `client/src/hooks/useInventory.js`, `client/src/services/product.service.js`, `client/src/services/report.service.js`, `client/src/stores/productSelectionStore.js`, `client/src/utils/reportExport.js`.
+- Step 9 documentation: `docs/inventory-management.md`, `docs/report-generation.md`, `docs/business-capabilities.md`, updated README and route/dashboard integrations.
+- Step 10 backend: `server/src/actions/all.actions.js`, `server/src/engine/actionRegistry.js`, `server/src/engine/intentSchemas.js`, `server/src/engine/localIntentParser.js`, `server/src/engine/geminiInterpreter.js`, `server/src/engine/intentInterpreter.js`, `server/src/engine/contextResolver.js`, `server/src/engine/intentValidator.js`, `server/src/controllers/intent.controller.js`, `server/src/routes/intent.routes.js`, `server/src/validators/intent.validators.js`, `server/src/config/env.js`, `server/src/app.js`.
+- Step 10 frontend: `client/src/services/intent.service.js`, `client/src/stores/intentStore.js`, `client/src/components/intent/IntentResultPanel.jsx`, updated `IntentCommandBar.jsx` and auth-store logout clearing.
+- Step 10 documentation: `docs/action-registry.md`, `docs/intent-interpretation.md`, updated README and context files.
 
 ## Important Files and Responsibilities
 
@@ -54,7 +60,7 @@
 - `client/src/App.jsx`: global app initialization, theme application, router, and toast provider.
 - `client/src/routes/AppRoutes.jsx`: route tree; `ProtectedRoute.jsx` and `PermissionRoute.jsx` enforce client navigation boundaries.
 - `client/src/components/layout/`: authenticated shell, header, sidebar, profile/logout and mobile navigation.
-- `client/src/components/intent/`: disabled intent palette foundation.
+- `client/src/components/intent/`: live interpretation palette and structured result panel; workflow execution remains pending.
 - `client/src/components/common/SystemStatus.jsx`: backend/database connection status view.
 - `client/src/pages/Login.jsx`, `Profile.jsx`, `Register.jsx`, `DevelopmentPage.jsx`: authentication/profile and placeholder screens.
 - `client/src/services/api.js`: Axios base URL, bearer token, error/status handling.
@@ -86,36 +92,42 @@
 - `README.md`: setup, environment, seed, auth endpoints, known product status.
 - `docs/context/`: this conversation handoff set.
 
-## Verification Results Reported Previously
+## Verification Results
 
-- Backend: 72 tests passed in the last Step 5/6 checkpoint, according to the compacted session summary.
-- Frontend: 12 tests passed.
-- Frontend `npm run lint`: passed.
-- Frontend `npm run build`: passed.
+### Current read-only verification (Dec 6, 2026)
+
+- Repository branch: `main`.
+- Git worktree: clean before the documentation update; no application source, package, database, environment, or runtime configuration files were changed during this verification session.
+- Backend: `npm test` passed 99 tests across 13 test files.
+- Frontend: `npm test` passed 19 tests across 7 test files.
+- Frontend: `npm run lint` passed.
+- Frontend: `npm run build` passed with 3094 modules transformed. Vite reported only a large-chunk advisory for the generated JavaScript bundle.
+- Documentation-only edit in this session: the project context handoff is being refreshed with the observed verification status and unchanged next-step boundary.
+
+### Previously reported live and historical verification
+
 - Dependency audits: client and server reported zero vulnerabilities in the last summary.
 - Live API: `/api/health` operational and `/api/ready` database connected.
 - Live authentication: admin, manager, and employee login/profile calls returned HTTP 200.
 - Database inspection: recorded counts remained unchanged during read-only verification; seed-date inspection reported no affected records and corrected latest timestamps.
 - Environment files: `client/.env` and `server/.env` remain ignored by Git.
-- Latest backend checkpoint: 85 tests passed across 11 test files.
-- Latest frontend checkpoint: 17 tests passed across 6 test files; lint and production build passed.
 - Live order verification: 300 total, 40 failed, 7 insufficient-stock failures.
 - Live role checks: employee mutation rejection and sensitive-field projection, manager cancellation rejection, and admin/manager authorized read access.
 - Browser authenticated screenshots remain manual because private credentials must not be printed or automated into chat.
 - No password-based browser automation was performed; private demo credentials were not exposed to the assistant.
 
-These are historical results from the preceding conversation. Run the relevant commands again before claiming current status in a release or deployment context.
+These historical results remain useful for handoff context. Re-run database-backed and browser checks before claiming release readiness.
 
 ## Known Limits and Remaining Work
 
-No unresolved Step 8 functional defect is recorded in automated verification. Known limitations/pending functionality:
+No unresolved Step 8, Step 9 or Step 10 functional defect is recorded in automated verification. Known limitations/pending functionality:
 
-- Inventory, customer and report business CRUD remains pending.
+- Customer business CRUD remains pending.
 - Dashboard and Orders are implemented; dashboard and order browser verification still require manual authenticated login because credentials must remain private.
-- Gemini is not invoked. `GEMINI_API_KEY`/SDK presence is not feature completion.
-- The intent palette cannot submit/execute an intent.
-- No action registry, AI planner/executor, workflow worker, confirmations, verification loop, or live workflow updates.
-- Report generation/downloads are not implemented despite related dependencies/models.
+- Gemini integration is optional and disabled by default. `GEMINI_API_KEY`/SDK presence is not a provider verification.
+- The intent palette now interprets intents through the backend but does not execute workflows.
+- No dynamic AI planner/executor, workflow worker, execution confirmation lifecycle, retry execution loop or live workflow updates. The action registry and interpretation engine are implemented.
+- Report generation and frontend PDF export are implemented for the focused Step 9 report types; custom/scheduled reports and server-stored binary files remain outside scope.
 - Socket.IO dependencies were removed after the Step 8 baseline showed they were unused and exposed the WebSocket dependency advisories. Realtime behavior is not implemented.
 - Registration is optional and disabled by default.
 - Tokens live in `sessionStorage`; no refresh-token rotation or server-side JWT revocation exists.
@@ -126,16 +138,18 @@ No unresolved Step 8 functional defect is recorded in automated verification. Kn
 
 ## Exact Next Step
 
-No next numbered implementation step was authorized in the latest work. When development resumes, confirm the exact prompt or milestone first. Do not infer the next feature as Step 9 without the user's direction.
+Steps 9 and 10 are completed. The next planned milestone is dynamic workflow planning, permission validation and actual registered-action execution. Do not begin that milestone without an explicit numbered prompt or user-authorized scope.
+
+Step 10 added interpretation and registered capability metadata only. It does not execute workflows or business mutations.
 
 ## Not Yet Implemented
 
-- A user-authorized next numbered implementation step.
-- Functional inventory and customer operations.
-- Remaining business REST API coverage beyond dashboard and order management.
-- Reports and PDF/CSV output.
-- Gemini intent interpretation.
-- Action registry and safe workflow planning/execution.
+- A user-authorized dynamic workflow-planning and execution step.
+- Functional customer operations.
+- Remaining business REST API coverage beyond dashboard, order, inventory and report management.
+- Advanced reports, scheduled reports and server-side binary storage.
+- Gemini intent interpretation is implemented as optional interpretation infrastructure; provider access is not currently confirmed.
+- Safe workflow planning/execution remains pending.
 - Clarification/confirmation UX tied to actual actions.
 - Action verification/retry/cancel flows and audit UI integration.
 - Realtime product behavior; direct Socket.IO packages were removed.

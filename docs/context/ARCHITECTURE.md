@@ -32,24 +32,24 @@ The repository is a single Git project with independent `client/` and `server/` 
 | Client state | Zustand 5 | Separate authentication/session state from UI preferences. |
 | HTTP | Axios | Shared API client, bearer token attachment, timeouts, status/error behavior. |
 | UI utilities | Lucide React, React Hot Toast, Recharts | Icons/toasts installed; Recharts is for planned analytics. |
-| Reports | jsPDF, jsPDF-AutoTable | Installed for planned report output; report workflow is not implemented. |
+| Reports | jsPDF, jsPDF-AutoTable | Report snapshots and frontend PDF export are implemented. |
 | Realtime | Removed unused direct Socket.IO dependencies | Realtime product behavior is not implemented; no direct Socket.IO package remains. |
 | Backend | Node.js, Express 5 | REST application with independent startup and testable app module. |
 | Persistence | MongoDB Atlas, Mongoose 9 | Document database and schema/index/validation layer. |
 | Validation | Zod | Backend environment and request validation. |
 | Authentication | bcryptjs, jsonwebtoken | Password hashing and HS256 JWT access tokens. |
 | Security/operations | Helmet, CORS, express-rate-limit, Morgan | HTTP security headers, origin control, throttling, and request logging. |
-| AI | `@google/genai` | Installed dependency and `GEMINI_API_KEY` placeholder only; no model calls or prompt flow yet. |
+| AI | `@google/genai` 3.6.1 | Optional structured intent interpretation is implemented; provider calls require enabled configuration and a key. |
 | Tests | Vitest, Supertest, Testing Library, jsdom, user-event | Backend isolated tests and frontend dashboard/order/store/route/interaction tests. |
 
 ## Frontend Architecture
 
 - `client/src/App.jsx`: initializes authentication and UI theme, mounts `BrowserRouter`, route tree, and toast notifications.
 - `client/src/routes/`: `AppRoutes`, protected/public route guards, permission guard, and route tests.
-- `client/src/pages/`: login, optional registration, profile, forbidden/not-found, database-backed dashboard and functional Orders page; inventory/customer/report/workflow pages remain development-stage shells.
+- `client/src/pages/`: login, optional registration, profile, forbidden/not-found, database-backed dashboard, functional Orders, Inventory and Reports pages; customer/workflow/action-history pages remain development-stage shells.
 - `client/src/components/layout/`: authenticated app shell, responsive sidebar, and header/profile controls.
 - `client/src/components/common/`: shared status/loading elements, including system status.
-- `client/src/components/intent/`: keyboard-openable intent palette foundation; submitting/executing an intent is disabled.
+- `client/src/components/intent/`: keyboard-openable intent palette connected to interpretation API; structured result, clarification, unsupported and restriction states are shown. Execution remains pending.
 - `client/src/services/`: Axios client and authentication API wrappers.
 - `client/src/stores/authStore.js`: login, registration, session restoration, refresh, logout, and protected-session invalidation.
 - `client/src/stores/uiStore.js`: theme and non-sensitive UI preferences.
@@ -63,7 +63,9 @@ Tokens are kept in `sessionStorage` for prototype session restoration; they surv
 - `server/src/server.js`: validates startup config, connects to MongoDB, imports the Express app, starts listening, and wires graceful shutdown.
 - `server/src/app.js`: Express middleware, health/readiness endpoints, API router registration, 404 handling, and centralized JSON errors.
 - `server/src/config/`: Zod-validated environment configuration and MongoDB connection/readiness lifecycle.
-- `server/src/routes/`: endpoint declarations; authentication, dashboard analytics and order management routes are implemented; later business routes remain pending.
+- `server/src/routes/`: authentication, dashboard analytics, orders, inventory, reports and intent routes are implemented.
+- `server/src/engine/`: action registry, intent schemas/parser, Gemini integration, context resolution and semantic validation.
+- `server/src/actions/`: trusted registered action and frontend-command definitions.
 - `server/src/controllers/`: HTTP request/response orchestration.
 - `server/src/services/`: business operations; authentication, reusable dashboard/analytics and reusable order services are implemented.
 - `server/src/middleware/`: auth, authorization, validation, and auth rate limiters.
@@ -103,6 +105,10 @@ Implemented endpoints:
 - `GET /` and `GET /api/health`: liveness/API status; health is independent of MongoDB.
 - `GET /api/ready`: checks the database ping and returns 503 when database readiness fails.
 - `POST /api/auth/register`: employee-only public registration when explicitly enabled.
+- `POST /api/intents/interpret`: authenticated intent interpretation without mutation execution.
+- `GET /api/intents/capabilities`: authenticated sanitized registry metadata.
+- `GET /api/products`, `GET /api/products/:id`, `POST /api/products/compare`, `PATCH /api/products/:id/stock`: inventory read and mutation capabilities.
+- `POST /api/reports/generate`, `GET /api/reports`, `GET /api/reports/:id`: report generation and ownership-aware retrieval.
 - `POST /api/auth/login`: validate credentials, authenticate active user, update last login, return access token and permissions.
 - `GET /api/auth/me`: authenticate bearer token, reload current user from MongoDB, return sanitized profile and current permissions.
 - `GET /api/dashboard/overview`: protected Asia/Kolkata analytics overview requiring `dashboard:read`.
@@ -111,7 +117,7 @@ Implemented endpoints:
 - `PATCH /api/orders/:id/status`: protected fulfillment transition requiring `orders:update`.
 - `POST /api/orders/:id/cancel`: administrator-only cancellation requiring `orders:cancel`.
 
-Errors use stable JSON application codes. Protected responses avoid public caching. Report, inventory/customer CRUD, workflow execution and AI endpoints remain unimplemented.
+Errors use stable JSON application codes. Protected responses avoid public caching. Customer CRUD and workflow execution remain unimplemented. Intent interpretation is read-only and does not execute business mutations.
 
 ## Authentication and Authorization
 
@@ -129,15 +135,15 @@ Errors use stable JSON application codes. Protected responses avoid public cachi
 The intended design, inferred from schemas/UI/docs, is:
 
 1. Receive and validate a natural-language intent from an authenticated user.
-2. Use Gemini for interpretation/planning only after explicit implementation and server-side key configuration.
+2. Interpret locally first and optionally use Gemini after server-side key/configuration checks.
 3. Convert model output into a bounded, schema-validated plan; model output is not executable code.
 4. Check permissions, resource ownership, action allowlists, and risk/confirmation policy outside the model.
 5. Request clarification or confirmation where required.
-6. Dispatch only known action IDs through a future action registry/service layer.
+6. Dispatch only known action IDs through the trusted action registry/service layer in the future executor.
 7. Record attempts and outcomes; verify resulting database/application state.
 8. Persist append-oriented audit events and expose workflow/action history to authorized users.
 
-This is not implemented. The current intent palette is only a UI shell. The action registry, Gemini calls, planner, executor, confirmation lifecycle, retries, verification and realtime updates remain future work.
+Interpretation and a trusted action catalogue are implemented. Gemini structured-output calls are optional and disabled by default. The dynamic workflow planner, executor, confirmation lifecycle, retries, execution verification and realtime updates remain future work.
 
 ## Security and Design Decisions
 

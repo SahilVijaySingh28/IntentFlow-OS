@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { clearStoredSession, getStoredToken, setStoredToken } from '../utils/storage.js'
 import * as authService from '../services/auth.service.js'
 import { getApiError } from '../services/api.js'
+import { useIntentStore } from './intentStore.js'
 
 let initializationPromise = null
 let loginSequence = 0
@@ -30,6 +31,7 @@ export const useAuthStore = create((set, get) => ({
       const data = await authService.login(credentials)
       if (sequence !== loginSequence) return null
       setStoredToken(data.accessToken)
+      useIntentStore.getState().clear()
       set({
         user: data.user,
         permissions: data.user.permissions || [],
@@ -109,6 +111,7 @@ export const useAuthStore = create((set, get) => ({
 
   logout: () => {
     loginSequence += 1
+    useIntentStore.getState().clear()
     clearStoredSession()
     set({ user: null, permissions: [], isAuthenticated: false, isInitializing: false, isLoading: false, sessionStatus: 'unauthenticated', error: null })
   },
@@ -117,6 +120,7 @@ export const useAuthStore = create((set, get) => ({
     const state = get()
     if (!state.isAuthenticated) return
     loginSequence += 1
+    useIntentStore.getState().clear()
     clearStoredSession()
     set({ user: null, permissions: [], isAuthenticated: false, isLoading: false, sessionStatus: 'expired', error: null })
   },

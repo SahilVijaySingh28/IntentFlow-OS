@@ -66,16 +66,38 @@ Known order from available evidence: Step 2 scaffold -> Step 3 database connecti
 - **Status:** Completed.
 - **Confirmed scope:** Paginated/searchable/filterable/sortable order listing, detail drawer, permitted customer projections, status updates, separate administrator cancellation, `__v` optimistic concurrency and manual ActionLog audit integration.
 - **Verification:** Live listing/filter counts returned 300 total, 40 failed and 7 insufficient-stock failures. Employee status update and sensitive fields, plus manager cancellation, were verified by role.
+- **Current automated verification (Dec 6, 2026):** Backend suite passed 85 tests across 11 files; frontend suite passed 17 tests across 6 files; frontend lint passed; frontend production build passed with only a large-chunk advisory.
 - **Remaining boundary:** No inventory mutation, payment/refund processing, customer management, report generation, Gemini integration, action registry or workflow execution.
+
+### Step 9 - Inventory, Product Comparison and Report Generation
+
+- **Status:** Completed.
+- **Confirmed scope:** Inventory list/detail/filter APIs, stock CAS mutation and audit, product comparison, URL-backed inventory UI, report generation/list/retrieval and frontend PDF export.
+- **Implementation boundary:** No Gemini integration, action registry or workflow execution.
+- **Verification:** Backend 88 tests passed across 12 files; frontend 19 tests passed across 7 files. Frontend lint and production build passed; both npm audits reported zero vulnerabilities. MongoDB check succeeded; live inspect confirmed 50 products, 47 active products, 32 healthy, 10 low stock and 5 out of stock.
+
+### Step 10 - Action Registry and Hybrid Intent Interpretation
+
+- **Status:** Completed.
+- **Confirmed scope:** Centralized registry, structured intent schema, deterministic parser, optional Gemini structured-output integration, context resolution, semantic/permission checks and frontend interpretation integration.
+- **Implementation boundary:** No workflow execution, no Gemini-triggered mutations and no paid provider billing.
+- **Verification:** Backend 99 tests passed across 13 files; frontend 19 tests passed across 7 files. Frontend lint and production build passed; server and client npm audits reported zero vulnerabilities. MongoDB connectivity passed. Live compound interpretation returned local structured goals and 30 capability metadata actions.
+
+### Latest Context Verification
+
+- **Status:** Read-only verification and documentation refresh completed.
+- **Implementation changes:** None. No application, package, database, environment or runtime configuration files were changed during the verification session.
+- **Repository state:** `main` with a clean worktree before the documentation update.
+- **Next milestone:** Dynamic workflow planning, permission validation and actual registered-action execution, after an explicit numbered prompt or user-authorized scope.
 
 ## Later Product Work - Sequence Not Recoverable
 
 The source prompts did not preserve enough information to assign authoritative step numbers or exact ordering to these features. Keep them pending and do not collapse or omit them from the product vision:
 
-- Business REST APIs and functional Inventory and Customers experiences.
-- Reports (including planned PDF/CSV capabilities).
-- Gemini-backed intent interpretation and clarification.
-- A constrained action registry and permission-aware workflow planner/executor.
+- Functional Customer management APIs and UI.
+- Advanced reports and scheduled/server-stored report capabilities.
+- Optional Gemini-backed intent interpretation and clarification are implemented infrastructure; dynamic workflow planning remains pending.
+- A constrained action registry is implemented; the permission-aware workflow planner/executor remains pending.
 - Confirmation gates, action retries/cancellation, state verification, durable audit history, and appropriate realtime updates.
 - Full acceptance/integration/security testing and final hackathon-ready product verification.
 

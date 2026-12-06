@@ -10,15 +10,15 @@ IntentFlow OS is an intent-based web navigation system that converts natural-lan
 ## Technology stack
 
 - React, Vite, Tailwind CSS, React Router, Zustand
-- Express, MongoDB/Mongoose, JWT, Zod, Socket.IO
+- Express, MongoDB/Mongoose, JWT, Zod
 - Vitest and Supertest
 - Google GenAI SDK for later intent interpretation integration
 
 ## Current development status
 
-Steps 4, 5, 6, 7 and 8 are implemented: database models, synthetic seed data, JWT authentication, role-based authorization, the authenticated frontend shell, database-backed dashboard analytics and order management are available.
+Steps 4 through 10 are implemented: database models, synthetic seed data, JWT authentication, role-based authorization, the authenticated frontend shell, database-backed dashboard analytics, order management, inventory operations, product comparison, report generation and hybrid intent interpretation are available. Step 10 provides interpretation and registered capabilities only; workflow planning and action execution remain pending.
 
-The dashboard provides protected date-range analytics, previous-period comparisons, delivered-and-paid sales, order and payment distributions, failed-order analysis, inventory snapshots, historical top products and recent orders. Gemini integration, workflow execution and order/inventory mutations are not implemented yet.
+The dashboard provides protected date-range analytics, previous-period comparisons, delivered-and-paid sales, order and payment distributions, failed-order analysis, inventory snapshots, historical top products and recent orders. Inventory supports URL-backed filters, optimistic stock mutations and selected-product comparison. Reports support sales, failed-order, inventory, low-stock and product-comparison snapshots with frontend PDF export. Gemini integration, the action registry and workflow execution are not implemented in Step 9.
 
 ## Prerequisites
 
@@ -73,6 +73,10 @@ Server variables:
 - `SHUTDOWN_TIMEOUT_MS=10000`
 - `JWT_SECRET=`
 - `GEMINI_API_KEY=`
+- `GEMINI_ENABLED=false`
+- `GEMINI_MODEL=gemini-3.5-flash-lite`
+- `GEMINI_TIMEOUT_MS=10000`
+- `GEMINI_MAX_OUTPUT_TOKENS=1024`
 - `SEED_DEMO_USERS=false`
 - `SEED_ADMIN_PASSWORD=`
 - `SEED_MANAGER_PASSWORD=`
@@ -91,7 +95,6 @@ Server variables:
 Client variables:
 
 - `VITE_API_URL=http://localhost:5000/api`
-- `VITE_SOCKET_URL=http://localhost:5000`
 
 Never place credentials or secrets in `VITE_*` variables.
 
@@ -139,6 +142,8 @@ Production seeding is rejected unless `ALLOW_PRODUCTION_SEED=true` and `MONGODB_
 Do not run the seed script automatically during server startup.
 
 For schema relationships, validation rules, index strategy and synthetic data characteristics, see [docs/database-design.md](docs/database-design.md).
+
+For implementation details, see [docs/inventory-management.md](docs/inventory-management.md), [docs/report-generation.md](docs/report-generation.md), [docs/business-capabilities.md](docs/business-capabilities.md), [docs/action-registry.md](docs/action-registry.md), and [docs/intent-interpretation.md](docs/intent-interpretation.md).
 
 ## Frontend architecture
 
@@ -189,6 +194,15 @@ For authentication flows and permissions, see [docs/authentication-and-authoriza
 - `GET /api/orders/:id` - Protected order details; requires `orders:read`
 - `PATCH /api/orders/:id/status` - Authorized fulfillment status update; requires `orders:update`
 - `POST /api/orders/:id/cancel` - Administrator cancellation; requires `orders:cancel`
+- `GET /api/products` - Inventory listing and filters; requires `inventory:read`
+- `GET /api/products/:id` - Sanitized product details; requires `inventory:read`
+- `POST /api/products/compare` - Two-to-five product comparison; requires `inventory:read` and `inventory:compare`
+- `PATCH /api/products/:id/stock` - Optimistic stock mutation; requires `inventory:update`
+- `POST /api/reports/generate` - Generate a stored report snapshot; requires `reports:generate`
+- `GET /api/reports` - List authorized reports; requires own-report or cross-user report permission
+- `GET /api/reports/:id` - Retrieve an authorized report; rechecks ownership and permissions
+- `POST /api/intents/interpret` - Interpret a natural-language objective without executing business mutations; requires `intents:execute`
+- `GET /api/intents/capabilities` - Return sanitized registered action metadata; requires `intents:execute`
 
 Dashboard ranges are `today`, `yesterday`, `last_7_days`, `last_30_days`, `last_90_days`, `this_month`, `last_month`, `all_time`, and `custom`. Custom ranges use `startDate=YYYY-MM-DD` and `endDate=YYYY-MM-DD`.
 

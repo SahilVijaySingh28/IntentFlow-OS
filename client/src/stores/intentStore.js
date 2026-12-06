@@ -1,0 +1,32 @@
+import { create } from 'zustand'
+import { interpretIntent } from '../services/intent.service.js'
+import { getApiError } from '../services/api.js'
+
+export const useIntentStore = create((set, get) => ({
+  objective: '',
+  result: null,
+  loading: false,
+  error: null,
+  controller: null,
+  setObjective: (objective) => set({ objective }),
+  clear: () => {
+    get().controller?.abort()
+    set({ objective:'', result:null, loading:false, error:null, controller:null })
+  },
+  submit: async (context) => {
+    const objective = get().objective.trim()
+    if (!objective || get().loading) return
+    get().controller?.abort()
+    const controller = new AbortController()
+    set({ loading:true, error:null, result:null, controller })
+    try {
+      const result = await interpretIntent(objective, context, controller.signal)
+      set({ result, loading:false, controller:null })
+      return result
+    } catch (error) {
+      if (error?.code === 'ERR_CANCELED') return null
+      set({ error:getApiError(error), loading:false, controller:null })
+      return null
+    }
+  },
+}))
