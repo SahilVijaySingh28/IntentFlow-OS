@@ -24,4 +24,4 @@ Existing context and navigation cost 0–1, reads cost 2, analytics cost 3, repo
 
 ## Safety Boundary
 
-The registry describes capabilities and metadata only in this step. It does not execute arbitrary actions, and it does not expose handlers through HTTP. The future workflow planner and executor must recheck permissions, confirmation, preconditions and state before invoking trusted service adapters.
+The registry supplies trusted producers, prerequisites, costs, parameter schemas, output contracts and command descriptors. The workflow API accepts objectives and context. The planner builds a dependency graph from the registry and the executor validates permissions, preconditions, confirmation and verified outputs before continuing.

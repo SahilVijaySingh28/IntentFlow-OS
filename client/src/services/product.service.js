@@ -11,8 +11,8 @@ export async function fetchProduct(productId, signal) {
   return response.data.data.product
 }
 
-export async function compareProducts(productIds) {
-  const response = await api.post('/products/compare', { productIds })
+export async function compareProducts(productIds, signal) {
+  const response = await api.post('/products/compare', { productIds }, { signal })
   return response.data.data
 }
 

@@ -3,7 +3,20 @@ import { clearStoredSession, getStoredToken, setStoredToken } from '../utils/sto
 import * as authService from '../services/auth.service.js'
 import { getApiError } from '../services/api.js'
 import { useIntentStore } from './intentStore.js'
-import { useWorkflowStore } from './workflowStore.js'
+import { saveTrackedWorkflow, useWorkflowStore } from './workflowStore.js'
+import { useProductSelectionStore } from './productSelectionStore.js'
+import { useUiStore } from './uiStore.js'
+import { useContextStore } from './contextStore.js'
+
+function clearAccountWorkspace() {
+  const user = useAuthStore.getState().user
+  saveTrackedWorkflow(user?.id ?? user?._id, null)
+  useContextStore.setState({ workspace: null, location: null })
+  useIntentStore.getState().clear()
+  useWorkflowStore.getState().clear()
+  useProductSelectionStore.getState().clearSelection()
+  useUiStore.getState().setIntentPaletteOpen(false)
+}
 
 let initializationPromise = null
 let loginSequence = 0
@@ -32,8 +45,7 @@ export const useAuthStore = create((set, get) => ({
       const data = await authService.login(credentials)
       if (sequence !== loginSequence) return null
       setStoredToken(data.accessToken)
-      useIntentStore.getState().clear()
-      useWorkflowStore.getState().clear()
+      clearAccountWorkspace()
       set({
         user: data.user,
         permissions: data.user.permissions || [],
@@ -68,6 +80,7 @@ export const useAuthStore = create((set, get) => ({
 
     initializationPromise = (async () => {
       const token = getStoredToken()
+      const sequence = loginSequence
       if (!token) {
         set({ user: null, permissions: [], isAuthenticated: false, isInitializing: false, sessionStatus: 'unauthenticated', error: null })
         return
@@ -75,6 +88,7 @@ export const useAuthStore = create((set, get) => ({
 
       try {
         const user = await authService.getCurrentUser()
+        if (sequence !== loginSequence || token !== getStoredToken()) return
         set({
           user,
           permissions: user.permissions || [],
@@ -84,6 +98,7 @@ export const useAuthStore = create((set, get) => ({
           error: null,
         })
       } catch (error) {
+        if (sequence !== loginSequence || (getStoredToken() && token !== getStoredToken())) return
         const apiError = getApiError(error)
         if (error?.response?.status === 401) {
           clearStoredSession()
@@ -100,12 +115,15 @@ export const useAuthStore = create((set, get) => ({
   },
 
   refreshCurrentUser: async () => {
+    const sequence = loginSequence
     set({ isLoading: true, error: null })
     try {
       const user = await authService.getCurrentUser()
+      if (sequence !== loginSequence) return null
       set({ user, permissions: user.permissions || [], isAuthenticated: true, isLoading: false, sessionStatus: 'authenticated', error: null })
       return user
     } catch (error) {
+      if (sequence !== loginSequence) return null
       set({ isLoading: false, error: getApiError(error) })
       throw error
     }
@@ -113,8 +131,7 @@ export const useAuthStore = create((set, get) => ({
 
   logout: () => {
     loginSequence += 1
-    useIntentStore.getState().clear()
-    useWorkflowStore.getState().clear()
+    clearAccountWorkspace()
     clearStoredSession()
     set({ user: null, permissions: [], isAuthenticated: false, isInitializing: false, isLoading: false, sessionStatus: 'unauthenticated', error: null })
   },
@@ -123,8 +140,7 @@ export const useAuthStore = create((set, get) => ({
     const state = get()
     if (!state.isAuthenticated) return
     loginSequence += 1
-    useIntentStore.getState().clear()
-    useWorkflowStore.getState().clear()
+    clearAccountWorkspace()
     clearStoredSession()
     set({ user: null, permissions: [], isAuthenticated: false, isLoading: false, sessionStatus: 'expired', error: null })
   },

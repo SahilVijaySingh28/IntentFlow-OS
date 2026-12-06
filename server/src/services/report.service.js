@@ -16,8 +16,9 @@ function snapshotSize(summary) {
   return Buffer.byteLength(JSON.stringify(summary), 'utf8')
 }
 
-export async function generateReport(input, authContext, referenceTime = new Date()) {
+export async function generateReport(input, authContext, referenceTime = new Date(), verifiedFailure) {
   requireReportGenerate(authContext)
+  const generatedAt = new Date()
   const filters = input.filters || {}
   let summary
   let recordCount = 0
@@ -36,7 +37,8 @@ export async function generateReport(input, authContext, referenceTime = new Dat
       if (!authContext.permissions?.includes('orders:read')) {
         throw new AppError(403, 'FORBIDDEN', 'The underlying order data permission is unavailable.')
       }
-      const failure = await getFailureAnalysis(range, comparisonRange, authContext)
+      const matchesScope = verifiedFailure?.failureCode === null && verifiedFailure.range.start === range.start && verifiedFailure.range.end === range.end
+      const failure = matchesScope ? verifiedFailure : await getFailureAnalysis(range, comparisonRange, authContext)
       const failedOrders = await Order.find({ status: 'failed', orderDate: { $gte: new Date(range.start), $lt: new Date(range.end) } })
         .select('orderNumber orderDate failureCode failureReason totalAmountPaise')
         .sort({ orderDate: -1, orderNumber: 1 })
@@ -45,7 +47,7 @@ export async function generateReport(input, authContext, referenceTime = new Dat
       summary = {
         range,
         comparisonRange,
-        totalMatchingOrders: failure ? await Order.countDocuments({ orderDate: { $gte: new Date(range.start), $lt: new Date(range.end) } }) : 0,
+        totalMatchingOrders: failure?.totalOrders || 0,
         failedOrderCount: failure?.totalFailed || 0,
         failedOrderRatePercent: failure?.failedOrderRatePercent ?? null,
         failureCodeDistribution: failure?.codes || [],
@@ -64,7 +66,7 @@ export async function generateReport(input, authContext, referenceTime = new Dat
     const health = await getInventoryHealth(authContext)
     const products = await getLowStockProducts({ category: filters.category, limit: 100 }, authContext)
     summary = {
-      generatedAt: referenceTime.toISOString(),
+      generatedAt: generatedAt.toISOString(),
       activeProductCount: health.activeProductCount,
       healthyStockCount: health.healthyStockCount,
       lowStockCount: health.lowStockCount,
@@ -79,7 +81,7 @@ export async function generateReport(input, authContext, referenceTime = new Dat
     if (!filters.productIds) throw new AppError(400, 'VALIDATION_ERROR', 'Comparison reports require product identifiers.')
     if (new Set(filters.productIds).size !== filters.productIds.length) throw new AppError(400, 'VALIDATION_ERROR', 'Duplicate product identifiers are not allowed.')
     const comparison = await compareProducts(filters.productIds, authContext)
-    summary = { generatedAt: referenceTime.toISOString(), ...comparison, syntheticData: true }
+    summary = { generatedAt: generatedAt.toISOString(), ...comparison, syntheticData: true }
     recordCount = comparison.products.length
   }
 
@@ -98,7 +100,7 @@ export async function generateReport(input, authContext, referenceTime = new Dat
     summary,
     recordCount,
     status: 'completed',
-    generatedAt: referenceTime,
+    generatedAt,
   })
   return serializeReport(report, authContext)
 }
@@ -137,9 +139,10 @@ export async function listReports(filters, authContext) {
   }
 }
 
-export async function getReportById(reportId, authContext) {
+export async function getReportById(reportId, authContext, { ownerOnly = false } = {}) {
   if (!mongoose.Types.ObjectId.isValid(reportId)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid report identifier.')
-  const report = await Report.findById(reportId).lean()
+  const query = ownerOnly ? Report.findOne({ _id: reportId, userId: authContext.userId }) : Report.findById(reportId)
+  const report = await query.lean()
   if (!report) throw new AppError(404, 'REPORT_NOT_FOUND', 'The requested report does not exist.')
   requireReportAccess(authContext, report)
   return serializeReport(report, authContext)

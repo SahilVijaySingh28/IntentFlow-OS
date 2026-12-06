@@ -1,8 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { registerApplicationActions } from '../actions/all.actions.js'
 import { getAction, getPublicActionMetadata, hasAction, validateActionParameters } from './actionRegistry.js'
 import { parseLocalIntent } from './localIntentParser.js'
 import { interpretIntent } from './intentInterpreter.js'
+
+const { generateContent } = vi.hoisted(() => ({ generateContent: vi.fn() }))
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: class {
+    models = { generateContent }
+  },
+}))
 
 try { registerApplicationActions() } catch {}
 
@@ -41,6 +48,11 @@ describe('Step 10 local intent parser', () => {
     expect(result.goals[0]).toMatchObject({ type:'compare_products', parameters:{ reference:'selected_products' } })
   })
 
+  it('recognizes seeded order numbers and explicit product SKU detail requests', () => {
+    expect(parseLocalIntent('Open order IFO-000001').goals[0]).toMatchObject({ type: 'inspect_order', parameters: { orderNumber: 'IFO-000001' } })
+    expect(parseLocalIntent('Open product SKU IF-OFF-0004').goals[0]).toMatchObject({ type: 'inspect_product', parameters: { sku: 'IF-OFF-0004' } })
+  })
+
   it('extracts stock SKU quantity and requires confirmation', () => {
     const result = parseLocalIntent('Increase the stock of SKU-001 by 50 units')
     expect(result.goals[0]).toMatchObject({ type:'update_stock', parameters:{ sku:'SKU-001', operation:'increase', quantity:50, requiresConfirmation:true } })
@@ -69,5 +81,35 @@ describe('Step 10 hybrid interpreter', () => {
     const result = await interpretIntent('Increase the stock of this product by 50 units', { currentPage:'/inventory', selectedProductIds:['507f1f77bcf86cd799439012'], selectedOrderIds:[], activeFilters:{} }, { permissions:['inventory:update','intents:execute'] }, { geminiEnabled:false })
     expect(result.status).toBe('understood')
     expect(result.goals[0].parameters.quantity).toBe(50)
+  })
+
+  it('uses Gemini JSON Schema and validates a live-shaped response when the local parser cannot resolve it', async () => {
+    generateContent.mockResolvedValueOnce({ text: JSON.stringify({
+      schemaVersion: 1, status: 'understood', clarification: null,
+      goals: [{ type: 'analyze_sales', parameters: { range: 'this_month' } }],
+    }) })
+    const result = await interpretIntent('Give me a month-to-date overview of revenue.', {}, {
+      permissions: ['analytics:read', 'orders:read'],
+    }, {
+      geminiEnabled: true, geminiApiKey: 'test-key', geminiModel: 'test-model', geminiTimeoutMs: 1000,
+    })
+    const { config } = generateContent.mock.lastCall[0]
+    expect(config.responseSchema).toBeUndefined()
+    expect(config.responseJsonSchema.properties.schemaVersion).toEqual({ type: 'integer', minimum: 1, maximum: 1 })
+    expect(config.systemInstruction).toContain('analyze_sales: range, startDate, endDate, outputPreference')
+    expect(result).toMatchObject({ status: 'understood', source: 'gemini', goals: [{ parameters: { range: 'this_month' } }] })
+  })
+
+  it('rejects Gemini goals with extra parameters', async () => {
+    generateContent.mockResolvedValueOnce({ text: JSON.stringify({
+      schemaVersion: 1, status: 'understood', clarification: null,
+      goals: [{ type: 'analyze_sales', parameters: { range: 'this_month', metric: 'revenue' } }],
+    }) })
+    const result = await interpretIntent('Give me a month-to-date overview of revenue.', {}, {
+      permissions: ['analytics:read', 'orders:read'],
+    }, {
+      geminiEnabled: true, geminiApiKey: 'test-key', geminiModel: 'test-model', geminiTimeoutMs: 1000,
+    })
+    expect(result).toMatchObject({ status: 'unsupported', source: 'unavailable', goals: [] })
   })
 })

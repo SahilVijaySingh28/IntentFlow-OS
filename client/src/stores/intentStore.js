@@ -21,10 +21,11 @@ export const useIntentStore = create((set, get) => ({
     set({ loading:true, error:null, result:null, controller })
     try {
       const result = await interpretIntent(objective, context, controller.signal)
+      if (get().controller !== controller) return null
       set({ result, loading:false, controller:null })
       return result
     } catch (error) {
-      if (error?.code === 'ERR_CANCELED') return null
+      if (error?.code === 'ERR_CANCELED' || get().controller !== controller) return null
       set({ error:getApiError(error), loading:false, controller:null })
       return null
     }

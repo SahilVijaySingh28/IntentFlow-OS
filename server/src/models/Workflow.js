@@ -21,6 +21,8 @@ const workflowStepSchema = new mongoose.Schema({
   mutatesState: { type: Boolean, required: true, default: false },
   executionTarget: { type: String, required: true, enum: ['backend', 'frontend'], default: 'backend' },
   resultSummary: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
+  writeAttempt: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
+  browserClaim: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
   error: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
   startedAt: Date,
   completedAt: Date,
@@ -44,9 +46,21 @@ const workflowSchema = new mongoose.Schema({
   error: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
   clarification: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
   confirmation: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
+  referenceTime: Date,
+  executionId: String,
+  continuationPending: Boolean,
+  leaseUntil: Date,
+  auditIncomplete: { type: Boolean, default: false },
   metrics: {
+    initialCandidateStepCount: { type: Number, min: 0 },
+    optimizedPlanStepCount: { type: Number, min: 0 },
+    initialEstimatedCost: { type: Number, min: 0 },
+    optimizedEstimatedCost: { type: Number, min: 0 },
+    removedRedundantActions: { type: [String], default: undefined },
+    reusedFacts: { type: Number, min: 0 },
     planningDurationMs: { type: Number, min: 0 },
     executionDurationMs: { type: Number, min: 0 },
+    browserDurationMs: { type: Number, min: 0 },
     totalDurationMs: { type: Number, min: 0 },
     manualInteractionCount: { type: Number, min: 0, validate: Number.isInteger },
     actualUserInteractionCount: { type: Number, min: 0, validate: Number.isInteger },
@@ -55,7 +69,7 @@ const workflowSchema = new mongoose.Schema({
   },
   startedAt: Date,
   completedAt: Date,
-}, { timestamps: true, collection: 'workflows' })
+}, { timestamps: true, collection: 'workflows', optimisticConcurrency: true })
 
 workflowSchema.pre('validate', function validateWorkflowGraph() {
   const stepIds = this.plan.map((step) => step.stepId)

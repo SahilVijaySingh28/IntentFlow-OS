@@ -16,9 +16,9 @@ IntentFlow OS is an intent-based web navigation system that converts natural-lan
 
 ## Current development status
 
-Steps 4 through 10 are implemented: database models, synthetic seed data, JWT authentication, role-based authorization, the authenticated frontend shell, database-backed dashboard analytics, order management, inventory operations, product comparison, report generation and hybrid intent interpretation are available. Step 10 provides interpretation and registered capabilities only; workflow planning and action execution remain pending.
+Step 12 connects verified workflows to browser execution. Open Ask IntentFlow, enter an objective such as “Show failed orders from the last seven days,” then plan and execute it. IntentFlow navigates to Orders, applies the filters, waits for the matching response and records the verified browser step in history.
 
-The dashboard provides protected date-range analytics, previous-period comparisons, delivered-and-paid sales, order and payment distributions, failed-order analysis, inventory snapshots, historical top products and recent orders. Inventory supports URL-backed filters, optimistic stock mutations and selected-product comparison. Reports support sales, failed-order, inventory, low-stock and product-comparison snapshots with frontend PDF export. Gemini integration, the action registry and workflow execution are not implemented in Step 9.
+The dashboard provides protected date-range analytics, previous-period comparisons, delivered-and-paid sales, order and payment distributions, failed-order analysis, inventory snapshots, historical top products and recent orders. Inventory supports URL-backed filters, optimistic stock mutations and selected-product comparison. Reports support sales, failed-order, inventory, low-stock and product-comparison snapshots with PDF export from the Reports workspace. Local interpretation works independently of Gemini.
 
 ## Prerequisites
 
@@ -209,6 +209,10 @@ For authentication flows and permissions, see [docs/authentication-and-authoriza
 - `POST /api/workflows/:id/confirm` - Approve or reject exact server confirmation
 - `POST /api/workflows/:id/execute` - Atomically start or continue a workflow
 - `POST /api/workflows/:id/cancel` - Prevent unstarted workflow steps from executing
+- `POST /api/workflows/:id/steps/:stepId/acknowledge` - Record verified browser state or a browser failure
+- `POST /api/workflows/:id/steps/:stepId/claim` - Reserve a PDF download attempt
+
+See [frontend workflow execution](docs/frontend-workflow-execution.md) for context capture, workspace verification and demonstrations.
 
 Dashboard ranges are `today`, `yesterday`, `last_7_days`, `last_30_days`, `last_90_days`, `this_month`, `last_month`, `all_time`, and `custom`. Custom ranges use `startDate=YYYY-MM-DD` and `endDate=YYYY-MM-DD`.
 

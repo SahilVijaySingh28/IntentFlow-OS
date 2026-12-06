@@ -1,20 +1,38 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
+import { WORKFLOW_STATUSES } from '../constants/workflowStatuses.js'
+import { browserFailureMessages } from '../engine/browserCommands.js'
+import { contextSnapshotSchema } from '../engine/contextResolver.js'
 
 const objectId=z.string().refine((value)=>mongoose.Types.ObjectId.isValid(value),'Invalid MongoDB identifier')
 
 export const workflowPlanSchema=z.object({
   objective:z.string().trim().min(1).max(1000),
-  context:z.object({
-    currentPage:z.enum(['/dashboard','/orders','/inventory','/reports','/workflows','/action-history','/profile']).optional().default('/dashboard'),
-    selectedProductIds:z.array(objectId).max(5).default([]),
-    selectedOrderIds:z.array(objectId).max(5).default([]),
-    activeFilters:z.record(z.string(),z.union([z.string().max(120),z.number().finite(),z.boolean()])).refine((value)=>Object.keys(value).length<=20).default({}),
-    activeProductId:objectId.nullable().optional().default(null),
-    activeOrderId:objectId.nullable().optional().default(null),
-  }).strict().optional().default({}),
+  context:contextSnapshotSchema.default({}),
   idempotencyKey:z.string().trim().min(1).max(160).optional(),
 }).strict()
 
 export const workflowConfirmSchema=z.object({confirmationId:z.string().uuid(),planVersion:z.number().int().min(1),decision:z.enum(['approve','reject'])}).strict()
-export const workflowListQuerySchema=z.object({page:z.coerce.number().int().min(1).max(100000).default(1),limit:z.coerce.number().int().min(1).max(100).default(20),status:z.enum(['planning','pending','awaiting_clarification','awaiting_confirmation','awaiting_client','running','completed','partially_completed','failed','cancelled']).optional()}).strict()
+export const workflowExecuteSchema = z.strictObject({ planVersion: z.number().int().min(1).optional() }).default({})
+export const browserStepPath = z.strictObject({ id: objectId, stepId: z.string().regex(/^step-[1-9][0-9]?$/) })
+const browserCommandIdentity = { commandId: z.uuid(), planVersion: z.number().int().positive() }
+export const browserClaimSchema = z.strictObject({ ...browserCommandIdentity, claimId: z.uuid() })
+export const browserAcknowledgmentSchema = z.discriminatedUnion('status', [
+  z.strictObject({
+    ...browserCommandIdentity, claimId: z.uuid().optional(), status: z.literal('completed'),
+    observedState: z.strictObject({
+      route: z.enum(['/dashboard', '/orders', '/inventory', '/reports', '/workflows', '/profile']),
+      dataLoaded: z.literal(true),
+      filters: z.record(z.string().max(40), z.string().max(120)).refine((value) => Object.keys(value).length <= 20).optional(),
+      resourceId: objectId.optional(), recordVersion: z.number().int().nonnegative().optional(),
+      stock: z.number().int().nonnegative().optional(), status: z.string().max(40).optional(),
+      productIds: z.array(objectId).min(2).max(5).optional(),
+      section: z.string().max(40).optional(), downloadInitiated: z.literal(true).optional(),
+    }),
+  }),
+  z.strictObject({
+    ...browserCommandIdentity, claimId: z.uuid().optional(), status: z.literal('failed'),
+    errorCode: z.enum(Object.keys(browserFailureMessages)),
+  }),
+])
+export const workflowListQuerySchema=z.object({page:z.coerce.number().int().min(1).max(100000).default(1),limit:z.coerce.number().int().min(1).max(100).default(20),status:z.enum(WORKFLOW_STATUSES).optional()}).strict()

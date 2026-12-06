@@ -1,132 +1,261 @@
-import mongoose from 'mongoose'
+import crypto from 'node:crypto'
 import Workflow from '../models/Workflow.js'
-import User from '../models/User.js'
-import { getPermissionsForRole } from '../constants/permissions.js'
 import { getAction } from './actionRegistry.js'
-import { evaluateWorkflowPermissions } from './permissionEngine.js'
-import { validateWorkflowPlan } from './workflowValidator.js'
+import { evaluateWorkflowPermissions, reloadWorkflowUser } from './permissionEngine.js'
+import { resolveStepParameters, validateWorkflowPlan } from './workflowValidator.js'
 import { verifyActionResult } from './stateVerifier.js'
+import { checkConfirmation, createConfirmation, previewMutation } from './confirmationEngine.js'
 import { recordWorkflowAudit } from '../services/audit.service.js'
+import { isJsonCompatible } from '../utils/structuredData.js'
 import AppError from '../utils/AppError.js'
+import { issueBrowserCommand } from './browserCommands.js'
 
-function resolveParameters(parameters, completedResults) {
-  if (!parameters || typeof parameters !== 'object') return parameters
-  if (parameters.fromStep) {
-    const value=completedResults[parameters.fromStep]?.result
-    if (!value) throw new Error(`Missing dependency result: ${parameters.fromStep}`)
-    if (parameters.field==='id') return value.id
-    if (parameters.field==='expectedVersion') return value.expectedVersion
-    if (parameters.field in value) return value[parameters.field]
-    throw new Error(`Unsupported output reference field: ${parameters.field}`)
-  }
-  if (Array.isArray(parameters)) return parameters.map((item)=>resolveParameters(item,completedResults))
-  const resolved={}
-  for(const [key,value] of Object.entries(parameters)) resolved[key]=resolveParameters(value,completedResults)
-  return resolved
+export const PLANNER_VERSION = 'step11-v2'
+const leaseDeadline = () => new Date(Date.now() + 120_000)
+const safeWriteRejections = new Set([
+  'FORBIDDEN', 'VALIDATION_ERROR', 'PRODUCT_NOT_FOUND', 'ORDER_NOT_FOUND', 'PRODUCT_STATE_CONFLICT',
+  'ORDER_STATE_CONFLICT', 'INVALID_STOCK_RESULT', 'PRODUCT_STOCK_UPDATE_NOT_ALLOWED', 'INVALID_ORDER_TRANSITION',
+  'ORDER_CANCELLATION_NOT_ALLOWED', 'REPORT_SNAPSHOT_TOO_LARGE',
+])
+
+function safeError(error, code, message) {
+  return error instanceof AppError ? { code: error.code, message: error.message } : { code, message }
 }
 
-async function freshAuthContext(authContext) {
-  const user=await User.findById(authContext.userId)
-  if(!user||!user.isActive) throw new AppError(401,'AUTHENTICATION_REQUIRED','This account is inactive or unavailable.')
-  return { userId:String(user._id), role:user.role, permissions:getPermissionsForRole(user.role), source:'intent', workflowId:authContext.workflowId }
+function terminalize(workflow, status) {
+  workflow.status = status
+  workflow.completedAt = new Date()
+  workflow.currentStepId = undefined
+  for (const step of workflow.plan) {
+    if (['pending', 'awaiting_confirmation', 'awaiting_client'].includes(step.status)) step.status = 'skipped'
+  }
 }
 
-export async function executeWorkflow(workflowId, authContext) {
-  const claimed=await Workflow.findOneAndUpdate(
-    {_id:workflowId,userId:authContext.userId,status:{ $in:['pending','awaiting_confirmation','awaiting_client'] },completedAt:null},
-    {$set:{status:'running',startedAt:new Date(),error:undefined}},
-    {new:true}
-  )
-  if(!claimed) {
-    const existing=await Workflow.findOne({_id:workflowId,userId:authContext.userId})
-    if(!existing) throw new AppError(404,'WORKFLOW_NOT_FOUND','The requested workflow does not exist.')
-    if(existing.status==='completed'||existing.status==='cancelled') throw new AppError(409,'WORKFLOW_EXECUTION_ALREADY_CLOSED','This workflow cannot be executed again.')
-    throw new AppError(409,'WORKFLOW_EXECUTION_IN_PROGRESS','This workflow is already running or awaiting a required state.')
+function writeReceipt(parameters) {
+  return Object.fromEntries(Object.entries(parameters).filter(([key]) =>
+    ['productId', 'orderId', 'expectedVersion', 'operation', 'quantity', 'status', 'reportType', 'format', 'filters'].includes(key)))
+}
+
+export async function executeWorkflow(workflowId, auth, planVersion) {
+  const owner = { _id: workflowId, userId: auth.userId }
+  const executionId = crypto.randomUUID()
+  const workflow = await Workflow.findOneAndUpdate({
+    ...owner, ...(planVersion ? { planVersion } : {}), plannerVersion: PLANNER_VERSION,
+    status: 'pending', completedAt: null,
+    $or: [
+      { confirmation: { $exists: false } },
+      { 'confirmation.status': 'consumed' },
+      { 'confirmation.status': 'approved', 'confirmation.expiresAt': { $gt: new Date().toISOString() } },
+    ],
+  }, { $set: { status: 'running', executionId, leaseUntil: leaseDeadline() }, $unset: { error: 1, continuationPending: 1 } }, { returnDocument: 'after' })
+
+  if (!workflow) {
+    const current = await Workflow.findOne(owner)
+    if (!current) throw new AppError(404, 'WORKFLOW_NOT_FOUND', 'The requested workflow does not exist.')
+    if (planVersion && current.planVersion !== planVersion) throw new AppError(409, 'PLAN_VERSION_CHANGED', 'The requested plan version has changed.')
+    if (current.status === 'awaiting_confirmation') throw new AppError(409, 'WORKFLOW_CONFIRMATION_REQUIRED', 'Approve the pending action before execution.')
+    if (current.status === 'pending' && current.plannerVersion !== PLANNER_VERSION) throw new AppError(409, 'WORKFLOW_REPLAN_REQUIRED', 'Plan this objective again using the current action contracts.')
+    if (current.status === 'pending' && current.confirmation?.status === 'approved') throw new AppError(409, 'CONFIRMATION_EXPIRED', 'The confirmation has expired. Plan a new workflow.')
+    if (current.status === 'running') throw new AppError(409, 'WORKFLOW_EXECUTION_IN_PROGRESS', 'This workflow already has an execution claim.')
+    throw new AppError(409, 'WORKFLOW_EXECUTION_ALREADY_CLOSED', 'This workflow is closed or awaiting browser execution.')
   }
 
-  if(claimed.confirmation?.status==='pending') throw new AppError(409,'WORKFLOW_CONFIRMATION_REQUIRED','Sensitive actions require server-controlled confirmation.')
-  const permission=evaluateWorkflowPermissions(claimed.plan,authContext)
-  if(!permission.allowed){
-    claimed.status='failed'; claimed.error={code:'WORKFLOW_PERMISSION_DENIED',message:'The workflow contains actions that the current user cannot perform.',decisions:permission.decisions}
-    await claimed.save()
-    await recordWorkflowAudit({authContext,workflowId:claimed._id,actionId:'workflow',eventType:'permission_denied',status:'denied',permissionDecision:{allowed:false,decisions:permission.decisions},verificationResult:{verified:false}})
-    return claimed
+  workflow.startedAt ??= new Date()
+  const start = performance.now()
+  const audit = async (attributes, actor = auth) => {
+    const logged = await recordWorkflowAudit({ authContext: actor, workflowId, executionId, ...attributes })
+    if (!logged.persisted) workflow.auditIncomplete = true
   }
+  const actionOrder = new Map(workflow.plan.map((step) => [step.stepId, step]))
+  const verified = new Map(workflow.plan.filter((step) => step.status === 'completed' &&
+    (step.executionTarget === 'frontend' ? step.resultSummary?.browserVerified : workflow.stepResults[step.stepId]?.verification?.verified))
+    .map((step) => [step.stepId, step.executionTarget === 'backend' ? workflow.stepResults[step.stepId].result : null]))
+  const freshAuth = async () => ({
+    ...await reloadWorkflowUser(auth), workflowId: String(workflow._id), workflowReferenceTime: workflow.referenceTime,
+  })
 
-  validateWorkflowPlan(claimed.plan)
-  const completedResults={}
-  const executionStarted=process.hrtime.bigint()
-  let completedCount=0
-  let failedCount=0
-
-  for(const step of claimed.plan){
-    if(step.status==='completed'){
-      completedCount+=1
-      if(claimed.stepResults?.[step.stepId]?.result) completedResults[step.stepId]={result:claimed.stepResults[step.stepId].result}
-      continue
+  async function fail(step, error, uncertain = false, durationMs = 0) {
+    if (step) {
+      step.status = uncertain ? 'uncertain' : 'failed'
+      step.error = error
+      step.completedAt = new Date()
+      workflow.failedSteps += 1
     }
-    if(step.status==='skipped'||step.status==='failed') continue
-    const dependencies=(step.dependsOn||[]).every((id)=>completedResults[id] || claimed.stepResults?.[id])
-    if(!dependencies){step.status='failed';step.error={code:'MISSING_DEPENDENCY_RESULT',message:'A required dependency did not complete.'};failedCount+=1;await recordWorkflowAudit({authContext,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'action_failed',status:'failed',errorCode:'MISSING_DEPENDENCY_RESULT'});continue}
-
-    const action=getAction(step.actionId)
-    if(!action){step.status='failed';step.error={code:'UNKNOWN_ACTION',message:'The registered action is unavailable.'};failedCount+=1;continue}
-
-    if(action.executionTarget==='frontend'){
-      step.status='awaiting_client'
-      step.resultSummary={pendingCommand:action.frontendCommand,routeParameters:step.parameters}
-      claimed.status='awaiting_client'
-      await claimed.save()
-      await recordWorkflowAudit({authContext,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'action_started',status:'started',outputSummary:{awaitingClient:true}})
-      continue
-    }
-
-    let fresh
-    try{fresh=await freshAuthContext({...authContext,workflowId:String(claimed._id)})}catch(error){step.status='failed';step.error={code:'AUTHENTICATION_REQUIRED',message:error.message};failedCount+=1;break}
-    const runtimePermission=evaluateWorkflowPermissions([step],fresh)
-    if(!runtimePermission.allowed){step.status='failed';step.error={code:'WORKFLOW_PERMISSION_DENIED',message:'Permission changed before action execution.',decisions:runtimePermission.decisions};failedCount+=1;await recordWorkflowAudit({authContext:fresh,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'permission_denied',status:'denied',permissionDecision:{allowed:false}});continue}
-
-    let parameters
-    try{parameters=resolveParameters(step.parameters,completedResults)}catch(error){step.status='failed';step.error={code:'INVALID_RUNTIME_PARAMETERS',message:error.message};failedCount+=1;await recordWorkflowAudit({authContext:fresh,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'action_failed',status:'failed',errorCode:'INVALID_RUNTIME_PARAMETERS'});continue}
-
-    try{parameters=action.parameterSchema.parse(parameters)}catch(error){step.status='failed';step.error={code:'INVALID_ACTION_PARAMETERS',message:'The resolved action parameters are invalid.'};failedCount+=1;await recordWorkflowAudit({authContext:fresh,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'action_failed',status:'failed',errorCode:'INVALID_ACTION_PARAMETERS'});continue}
-
-    if(action.requiresConfirmation&&claimed.confirmation?.status!=='approved'){step.status='awaiting_confirmation';claimed.status='awaiting_confirmation';await claimed.save();await recordWorkflowAudit({authContext:fresh,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'confirmation_requested',status:'started'});continue}
-
-    step.status='running';step.attempts=(step.attempts||0)+1;step.startedAt=new Date();await claimed.save()
-    await recordWorkflowAudit({authContext:fresh,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'action_started',status:'started',inputSummary:parameters})
-
-    try{
-      const result=await action.handler(parameters,fresh)
-      let verification
-      try{verification=verifyActionResult(step.actionId,parameters,result)}catch(error){throw new AppError(409,'STATE_VERIFICATION_FAILED',error.message)}
-      step.status='completed';step.completedAt=new Date();step.resultSummary=verification
-      claimed.stepResults=claimed.stepResults||{}
-      claimed.stepResults[step.stepId]={result,verification,completedAt:new Date().toISOString()}
-      completedResults[step.stepId]={result}
-      completedCount+=1
-      await claimed.save()
-      await recordWorkflowAudit({authContext:fresh,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'state_verified',status:'completed',outputSummary:{resultSummary:verification.summary},verificationResult:verification})
-    }catch(error){
-      step.status='failed';step.completedAt=new Date();step.error={code:error?.code||error?.statusCode&&`HTTP_${error.statusCode}`||'ACTION_EXECUTION_FAILED',message:error?.message||'The registered action failed.'};failedCount+=1
-      await claimed.save()
-      await recordWorkflowAudit({authContext:fresh,workflowId:claimed._id,stepId:step.stepId,actionId:step.actionId,eventType:'action_failed',status:'failed',errorCode:step.error.code,errorMessage:step.error.message})
-      break
+    workflow.error = error
+    terminalize(workflow, uncertain ? 'uncertain' : workflow.completedSteps ? 'partially_completed' : 'failed')
+    await workflow.save()
+    if (step) {
+      await audit({
+        stepId: step.stepId, actionId: step.actionId,
+        eventType: error.code === 'WORKFLOW_PERMISSION_DENIED' ? 'permission_denied' : 'action_failed',
+        status: error.code === 'WORKFLOW_PERMISSION_DENIED' ? 'denied' : 'failed',
+        attempt: step.attempts, durationMs, errorCode: error.code, errorMessage: error.message,
+        permissionDecision: { allowed: error.code !== 'WORKFLOW_PERMISSION_DENIED' },
+      })
     }
   }
 
-  if(claimed.status==='awaiting_client'){}
-  else if(claimed.status==='awaiting_confirmation'){}
-  else if(failedCount>0) claimed.status=completedCount>0?'partially_completed':'failed'
-  else claimed.status='completed'
-  claimed.completedSteps=completedCount
-  claimed.failedSteps=failedCount
-  claimed.totalSteps=claimed.plan.length
-  claimed.completedAt=['completed','failed','partially_completed','cancelled'].includes(claimed.status)?new Date():undefined
-  claimed.metrics=claimed.metrics||{}
-  claimed.metrics.executionDurationMs=Math.max(1,Math.round(Number(process.hrtime.bigint()-executionStarted)/1e6))
-  claimed.metrics.executedActionCount=completedCount
-  await claimed.save()
-  await recordWorkflowAudit({authContext,workflowId:claimed._id,actionId:'workflow',eventType:claimed.status==='completed'?'workflow_completed':claimed.status==='partially_completed'?'workflow_completed':'workflow_failed',status:claimed.status==='failed'?'failed':claimed.status==='completed'?'completed':'completed',outputSummary:{completedSteps:completedCount,failedSteps:failedCount}})
-  return claimed
+  try {
+    let validation
+    try {
+      validation = validateWorkflowPlan(workflow.plan)
+    } catch {
+      throw new AppError(409, 'INVALID_WORKFLOW_PLAN', 'The stored workflow plan is invalid.')
+    }
+    const current = await freshAuth()
+    const permissions = evaluateWorkflowPermissions(workflow.plan, current)
+    if (!permissions.allowed) {
+      await audit({ actionId: 'workflow', eventType: 'permission_denied', status: 'denied', permissionDecision: permissions }, current)
+      throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The current account cannot perform every action in this workflow.')
+    }
+    for (const id of validation.orderedStepIds) {
+      const step = actionOrder.get(id)
+      if (step.status === 'completed') continue
+      workflow.currentStepId = id
+      const stepStart = performance.now()
+      let dispatched = false
+      let verifying = false
+      let persisted = false
+      try {
+        if (!step.dependsOn.every((dependency) => verified.has(dependency))) throw new AppError(409, 'MISSING_DEPENDENCY_RESULT', 'A required dependency has no verified result.')
+        const action = getAction(step.actionId)
+        const current = await freshAuth()
+        if (!evaluateWorkflowPermissions([step], current).allowed) throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'Permission changed before this action ran.')
+        let parameters
+        try {
+          parameters = resolveStepParameters(step, verified)
+        } catch {
+          throw new AppError(409, 'INVALID_RUNTIME_PARAMETERS', 'The resolved action parameters failed validation.')
+        }
+        if (step.executionTarget === 'frontend') {
+          step.status = 'awaiting_client'
+          step.startedAt = new Date()
+          step.attempts += 1
+          step.resultSummary = { pendingCommand: issueBrowserCommand(step, parameters, workflow.referenceTime), verified: false }
+          workflow.status = 'awaiting_client'
+          await audit({ stepId: id, actionId: action.id, eventType: 'action_started', status: 'started', attempt: step.attempts }, current)
+          break
+        }
+        let preview
+        if (action.requiresConfirmation) {
+          if (step.status !== 'awaiting_confirmation') {
+            preview = await previewMutation(action.id, parameters, current)
+            workflow.confirmation = createConfirmation(workflow, step, parameters, preview)
+            step.status = 'awaiting_confirmation'
+            workflow.status = 'awaiting_confirmation'
+            await audit({ stepId: id, actionId: action.id, eventType: 'confirmation_requested', status: 'started', inputSummary: writeReceipt(parameters) }, current)
+            break
+          }
+          if (workflow.confirmation?.status !== 'approved') throw new AppError(409, 'WORKFLOW_CONFIRMATION_REQUIRED', 'This action requires approval.')
+          const confirmation = await checkConfirmation(workflow, current, { step, parameters })
+          preview = confirmation.preview[0].preview
+        }
+        step.status = 'running'
+        step.attempts += 1
+        step.startedAt = new Date()
+        if (action.mutatesState) step.writeAttempt = writeReceipt(parameters)
+        workflow.leaseUntil = leaseDeadline()
+        await workflow.save()
+        const stepAudit = (attributes) => audit({ stepId: id, actionId: action.id, attempt: step.attempts, ...attributes }, current)
+        await stepAudit({ eventType: 'action_started', status: 'started', inputSummary: action.mutatesState ? step.writeAttempt : {} })
+        dispatched = true
+        const output = await action.handler(parameters, current)
+        verifying = true
+        const { result, verification } = await verifyActionResult(action.id, parameters, output, current, preview)
+        const completedAt = new Date()
+        const durationMs = Math.round(performance.now() - stepStart)
+        const results = { ...workflow.stepResults, [id]: { result, verification, completedAt: completedAt.toISOString(), durationMs } }
+        if (!isJsonCompatible(results)) throw new Error('Workflow results exceed their storage limit.')
+
+        step.status = 'completed'
+        step.completedAt = completedAt
+        step.resultSummary = verification
+        workflow.stepResults = results
+        workflow.completedSteps += 1
+        if (action.requiresConfirmation) workflow.confirmation = { ...workflow.confirmation, status: 'consumed' }
+        try {
+          await workflow.save()
+          persisted = true
+        } catch (error) {
+          // Reconcile against persisted state before reporting any write outcome.
+          const durable = await Workflow.findOne(owner)
+          if (!durable || durable.executionId !== executionId || durable.status !== 'running') throw error
+          if (!durable.plan.some((entry) => entry.stepId === id && entry.status === 'completed')) {
+            workflow.stepResults = durable.stepResults
+            workflow.completedSteps = durable.completedSteps
+            workflow.confirmation = durable.confirmation
+            step.resultSummary = undefined
+            throw error
+          }
+          persisted = true
+        }
+        verified.set(id, result)
+        await stepAudit({ eventType: 'action_completed', status: 'completed', durationMs, outputSummary: verification.summary })
+        await stepAudit({ eventType: 'state_verified', status: 'completed', durationMs, verificationResult: verification })
+      } catch (error) {
+        if (persisted) throw error
+        const uncertain = step.mutatesState && dispatched && (verifying || !(error instanceof AppError && safeWriteRejections.has(error.code)))
+        if (verifying) await audit({ stepId: id, actionId: step.actionId, eventType: 'verification_failed', status: 'failed', attempt: step.attempts, errorCode: 'STATE_VERIFICATION_FAILED' })
+        const details = uncertain
+          ? { code: 'MUTATION_OUTCOME_UNCERTAIN', message: 'The write may have committed. Review the recorded attempt before repeating this objective.' }
+          : safeError(error, verifying ? 'STATE_VERIFICATION_FAILED' : 'ACTION_EXECUTION_FAILED', verifying ? 'The action result failed verification.' : 'The business action could not be completed.')
+        await fail(step, details, uncertain, Math.round(performance.now() - stepStart))
+        break
+      }
+    }
+
+    if (workflow.status === 'running') terminalize(workflow, 'completed')
+  } catch (error) {
+    if (workflow.status !== 'running') throw error
+    await fail(null, safeError(error, 'WORKFLOW_EXECUTION_FAILED', 'Execution stopped before the remaining actions could run.'))
+  }
+
+  workflow.metrics.executionDurationMs = (workflow.metrics.executionDurationMs || 0) + Math.max(1, Math.round(performance.now() - start))
+  workflow.metrics.executedActionCount = workflow.completedSteps
+  workflow.leaseUntil = undefined
+  await workflow.save()
+  const eventType = { completed: 'workflow_completed', partially_completed: 'workflow_partially_completed', failed: 'workflow_failed', uncertain: 'workflow_failed' }[workflow.status]
+  if (eventType) {
+    await audit({ actionId: 'workflow', eventType, status: workflow.status === 'completed' ? 'completed' : 'failed', durationMs: workflow.metrics.executionDurationMs,
+      outputSummary: { completedSteps: workflow.completedSteps, failedSteps: workflow.failedSteps }, errorCode: workflow.error?.code })
+    if (workflow.isModified('auditIncomplete')) await workflow.save()
+  }
+  return workflow
+}
+
+export async function reconcileExpiredClaim(workflow) {
+  if (workflow.status !== 'running' || !(workflow.leaseUntil <= new Date())) return workflow
+  const nextPlan = workflow.plan.map((step) => step.toObject())
+  const active = nextPlan.find((step) => step.status === 'running')
+  const uncertain = Boolean(active?.mutatesState && active.writeAttempt)
+  const error = uncertain
+    ? { code: 'MUTATION_OUTCOME_UNCERTAIN', message: 'Execution was interrupted after the write attempt was recorded. Review the target before repeating the objective.' }
+    : { code: 'WORKFLOW_INTERRUPTED', message: 'Execution was interrupted before the remaining actions could run.' }
+  const completedAt = new Date()
+  if (active) Object.assign(active, { status: uncertain ? 'uncertain' : 'failed', error, completedAt })
+  for (const step of nextPlan) {
+    if (['pending', 'awaiting_confirmation', 'awaiting_client'].includes(step.status)) step.status = 'skipped'
+  }
+  const reconciled = await Workflow.findOneAndUpdate({
+    _id: workflow._id, __v: workflow.__v, status: 'running', leaseUntil: { $lte: completedAt },
+  }, {
+    $set: {
+      plan: nextPlan, error, completedAt,
+      status: uncertain ? 'uncertain' : workflow.completedSteps ? 'partially_completed' : 'failed',
+      failedSteps: workflow.failedSteps + (active ? 1 : 0),
+    },
+    $unset: { leaseUntil: 1, currentStepId: 1 },
+    $inc: { __v: 1 },
+  }, { returnDocument: 'after', runValidators: true })
+  if (!reconciled) return Workflow.findById(workflow._id)
+  const logged = await recordWorkflowAudit({
+    authContext: { userId: String(workflow.userId) }, workflowId: workflow._id, executionId: workflow.executionId,
+    stepId: active?.stepId, actionId: active?.actionId || 'workflow', eventType: 'workflow_failed', status: 'failed',
+    errorCode: error.code, errorMessage: error.message, attempt: active?.attempts,
+  })
+  if (!logged.persisted) {
+    reconciled.auditIncomplete = true
+    await reconciled.save()
+  }
+  return reconciled
 }

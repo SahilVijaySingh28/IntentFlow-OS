@@ -2,12 +2,69 @@ import { create } from 'zustand'
 import * as workflowService from '../services/workflow.service.js'
 import { getApiError } from '../services/api.js'
 
-export const useWorkflowStore=create((set,get)=>({
-  workflow:null,loading:false,error:null,controller:null,
-  clear:()=>{get().controller?.abort();set({workflow:null,loading:false,error:null,controller:null})},
-  plan:async(objective,context)=>{const controller=new AbortController();set({loading:true,error:null,controller});try{const result=await workflowService.planWorkflow({objective,context});set({workflow:result.workflow,loading:false,controller:null});return result}catch(error){set({error:getApiError(error),loading:false,controller:null});return null}},
-  confirm:async(decision)=>{const workflow=get().workflow;if(!workflow?.confirmation)return null;set({loading:true,error:null});try{const result=await workflowService.confirmWorkflow(workflow.id,{confirmationId:workflow.confirmation.id,planVersion:workflow.planVersion,decision});set({workflow:result,loading:false});return result}catch(error){set({error:getApiError(error),loading:false});return null}},
-  execute:async()=>{const workflow=get().workflow;if(!workflow)return null;set({loading:true,error:null});try{const result=await workflowService.executeWorkflow(workflow.id);set({workflow:result,loading:false});return result}catch(error){set({error:getApiError(error),loading:false});return null}},
-  refresh:async()=>{const workflow=get().workflow;if(!workflow)return null;try{const result=await workflowService.fetchWorkflow(workflow.id);set({workflow:result,error:null});return result}catch(error){set({error:getApiError(error)});return null}},
-  cancel:async()=>{const workflow=get().workflow;if(!workflow)return null;try{const result=await workflowService.cancelWorkflow(workflow.id);set({workflow:result,error:null});return result}catch(error){set({error:getApiError(error)});return null}},
-}))
+const initial = { workflow: null, outcome: null, loading: false, error: null, controller: null, planRequest: null, browserProgress: null, browserNeedsRefresh: false, browserRetry: 0 }
+
+const trackingKey = (userId) => `intentflow.activeWorkflow.${userId}`
+export function loadTrackedWorkflow(userId) {
+  try { return sessionStorage.getItem(trackingKey(userId)) } catch { return null }
+}
+export function saveTrackedWorkflow(userId, workflowId) {
+  if (!userId) return
+  try {
+    if (workflowId) sessionStorage.setItem(trackingKey(userId), workflowId)
+    else sessionStorage.removeItem(trackingKey(userId))
+  } catch {}
+}
+
+export const useWorkflowStore = create((set, get) => {
+  async function request(operation, savedFields = {}) {
+    if (get().controller) return null
+    const controller = new AbortController()
+    set({ controller, loading: true, error: null, ...savedFields })
+    try {
+      const result = await operation(controller.signal)
+      if (get().controller !== controller) return null
+      set(result)
+      return result
+    } catch (error) {
+      if (get().controller === controller) set({ error: getApiError(error) })
+      return null
+    } finally {
+      if (get().controller === controller) set({ controller: null, loading: false })
+    }
+  }
+
+  const updateWorkflow = (operation) => {
+    const workflow = get().workflow
+    if (!workflow) return null
+    return request(async (signal) => ({ workflow: await operation(workflow, signal) }))
+  }
+
+  return {
+    ...initial,
+    track: (workflow) => set((state) => ({ workflow, browserProgress: null, browserNeedsRefresh: false, browserRetry: state.browserRetry + 1 })),
+    clear: () => {
+      get().controller?.abort()
+      set(initial)
+    },
+    plan: (objective, context) => {
+      const input = JSON.stringify({ objective, context })
+      const pending = get().planRequest
+      const idempotencyKey = pending?.input === input ? pending.idempotencyKey : crypto.randomUUID()
+      return request(async (signal) => {
+        const outcome = await workflowService.planWorkflow({ objective, context, idempotencyKey }, signal)
+        return { outcome, workflow: outcome.workflow, planRequest: null }
+      }, { workflow: null, outcome: null, browserProgress: null, browserNeedsRefresh: false, planRequest: { input, idempotencyKey } })
+    },
+    confirm: (decision) => updateWorkflow((workflow, signal) => workflowService.confirmWorkflow(workflow.id, {
+      confirmationId: workflow.confirmation.id, planVersion: workflow.planVersion, decision,
+    }, signal)),
+    execute: () => updateWorkflow((workflow, signal) => workflowService.executeWorkflow(workflow.id, workflow.planVersion, signal)),
+    refresh: () => updateWorkflow((workflow, signal) => workflowService.fetchWorkflow(workflow.id, signal)),
+    resume: async () => {
+      const updated = await get().refresh()
+      if (updated?.workflow) get().track(updated.workflow)
+    },
+    cancel: () => updateWorkflow((workflow, signal) => workflowService.cancelWorkflow(workflow.id, signal)),
+  }
+})

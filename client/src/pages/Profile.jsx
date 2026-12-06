@@ -2,6 +2,7 @@ import { useState } from 'react'
 import toast from 'react-hot-toast'
 import { RefreshCw, ShieldCheck } from 'lucide-react'
 import { useAuthStore } from '../stores/authStore.js'
+import { useWorkspaceObservation } from '../hooks/useWorkspaceState.js'
 
 const groups = {
   Dashboard: ['dashboard:read'],
@@ -19,6 +20,7 @@ export default function Profile() {
   const permissions = useAuthStore((state)=>state.permissions)
   const refresh = useAuthStore((state)=>state.refreshCurrentUser)
   const [loading,setLoading]=useState(false)
+  useWorkspaceObservation('/profile', { data: Boolean(user) && !loading })
 
   async function refreshProfile(){setLoading(true);try{await refresh();toast.success('Profile refreshed')}catch{}finally{setLoading(false)}}
 

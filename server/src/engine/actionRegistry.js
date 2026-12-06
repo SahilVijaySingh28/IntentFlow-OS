@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { PERMISSIONS } from '../constants/permissions.js'
 
 const registry = new Map()
+const permissions = new Set(Object.values(PERMISSIONS))
 
 function validateDefinition(definition) {
   const schema = z.object({
@@ -8,7 +10,7 @@ function validateDefinition(definition) {
     name: z.string().trim().min(1).max(120),
     description: z.string().trim().min(1).max(500),
     module: z.enum(['orders','inventory','analytics','reports','ui']),
-    requiredPermissions: z.array(z.string().trim().min(1).max(80)).max(10),
+    requiredPermissions: z.array(z.string().refine((value) => permissions.has(value))).max(10),
     parameterSchema: z.custom((value) => value && typeof value.safeParse === 'function'),
     outputContract: z.record(z.string(), z.unknown()),
     executionTarget: z.enum(['backend','frontend']),
@@ -20,11 +22,20 @@ function validateDefinition(definition) {
     mutatesState: z.boolean(),
     requiresConfirmation: z.boolean(),
     retryPolicy: z.object({ automaticRetry: z.boolean(), maxAttempts: z.number().int().min(0).max(10).optional() }).strict(),
+    plan: z.function().optional(),
+    outputSchema: z.custom((value) => value && typeof value.safeParse === 'function').optional(),
+    referenceFields: z.record(z.string(), z.unknown()).default({}),
+    verify: z.function().optional(),
+    verificationKey: z.string().optional(),
     handler: z.custom((value) => typeof value === 'function').optional(),
     frontendCommand: z.record(z.string(), z.unknown()).optional(),
     verificationStrategy: z.string().trim().min(1).max(300),
   }).strict()
-  return schema.parse(definition)
+  const action = schema.parse(definition)
+  if (action.executionTarget === 'backend' && (!action.handler || !action.outputSchema)) throw new Error(`Backend action ${action.id} requires a handler and output schema.`)
+  if (action.executionTarget === 'frontend' && (!action.frontendCommand || action.handler || action.mutatesState)) throw new Error(`Frontend action ${action.id} requires a registered command.`)
+  if ((action.requiresConfirmation && !action.mutatesState) || (action.mutatesState && action.retryPolicy.automaticRetry)) throw new Error(`Invalid write policy for ${action.id}.`)
+  return action
 }
 
 export function registerAction(definition) {

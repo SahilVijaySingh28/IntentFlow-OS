@@ -1,9 +1,10 @@
 import crypto from 'node:crypto'
 
 export function stableSerialize(value) {
+  if (value instanceof Date) return JSON.stringify(value.toISOString())
   if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`
-  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(value[key])}`).join(',')}}`
-  return JSON.stringify(value)
+  if (value && typeof value === 'object') return `{${Object.keys(value).filter((key) => value[key] !== undefined).sort().map((key) => `${JSON.stringify(key)}:${stableSerialize(value[key])}`).join(',')}}`
+  return JSON.stringify(value) ?? 'null'
 }
 
 export function factIdentity(type, parameters, userId) {
@@ -22,7 +23,12 @@ export class FactStore {
   }
 
   getFact(type, parameters, userId) {
-    return this.facts.get(factIdentity(type, parameters, userId)) || null
+    const fact = this.facts.get(factIdentity(type, parameters, userId))
+    return fact?.valid ? fact : null
+  }
+
+  fork() {
+    return new FactStore([...this.facts.values()])
   }
 
   createFact(type, parameters, value = null, sourceAction = null, userId = null, verified = false) {

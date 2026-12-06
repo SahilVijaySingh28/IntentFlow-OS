@@ -1,12 +1,47 @@
 import { getAction } from './actionRegistry.js'
+import User from '../models/User.js'
+import { getPermissionsForRole } from '../constants/permissions.js'
+import AppError from '../utils/AppError.js'
+
+export async function reloadWorkflowUser(authContext) {
+  const user = await User.findById(authContext.userId)
+  if (!user?.isActive) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'This account is inactive or unavailable.')
+  const permissions = getPermissionsForRole(user.role)
+  if (!permissions.includes('intents:execute')) throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The current account cannot execute intents.')
+  return { userId: String(user._id), role: user.role, permissions, source: 'intent' }
+}
+
+const reportPermissions = {
+  sales: ['analytics:read', 'orders:read'],
+  failed_orders: ['orders:read'],
+  inventory: ['inventory:read'],
+  low_stock: ['inventory:read'],
+  product_comparison: ['inventory:read', 'inventory:compare'],
+}
+const routePermissions = {
+  '/dashboard': 'dashboard:read',
+  '/orders': 'orders:read',
+  '/inventory': 'inventory:read',
+  '/reports': 'reports:read_own',
+}
+
+export function actionPermissions(step) {
+  const action = getAction(step.actionId)
+  return [...new Set([
+    ...(action?.requiredPermissions || []),
+    ...(step.actionId === 'reports.generate' ? reportPermissions[step.parameters?.reportType] || [] : []),
+    ...(step.actionId === 'ui.applyFilters' && routePermissions[step.parameters?.route] ? [routePermissions[step.parameters.route]] : []),
+  ])]
+}
+
+export function missingActionPermissions(step, authContext) {
+  return actionPermissions(step).filter((permission) => !authContext.permissions?.includes(permission))
+}
 
 export function evaluateWorkflowPermissions(plan, authContext) {
-  const decisions=[]
-  for(const step of plan){
-    const action=getAction(step.actionId)
-    if(!action){decisions.push({allowed:false,actionId:step.actionId,missingPermissions:[],reason:'Unknown action'});continue}
-    const missing=(action.requiredPermissions||[]).filter((permission)=>!authContext.permissions?.includes(permission))
-    decisions.push({allowed:missing.length===0,actionId:step.actionId,missingPermissions:missing,reason:missing.length?`Missing required permissions: ${missing.join(', ')}`:null})
-  }
-  return {allowed:decisions.every((decision)=>decision.allowed),decisions}
+  const decisions = plan.map((step) => {
+    const missingPermissions = missingActionPermissions(step, authContext)
+    return { actionId: step.actionId, allowed: Boolean(getAction(step.actionId)) && !missingPermissions.length, missingPermissions }
+  })
+  return { allowed: decisions.every((decision) => decision.allowed), decisions }
 }

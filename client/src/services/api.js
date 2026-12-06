@@ -20,7 +20,9 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     const url = String(error?.config?.url || '')
-    if (error?.response?.status === 401 && !url.includes('/auth/login')) {
+    const sentToken = error?.config?.headers?.Authorization
+    const currentToken = getStoredToken()
+    if (error?.response?.status === 401 && !url.includes('/auth/login') && (!currentToken || sentToken === `Bearer ${currentToken}`)) {
       clearStoredSession()
       window.dispatchEvent(new CustomEvent('intentflow:auth-expired'))
     }

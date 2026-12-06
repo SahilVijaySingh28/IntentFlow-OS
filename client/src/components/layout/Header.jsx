@@ -40,10 +40,10 @@ export default function Header({ title }) {
 
       <div className="flex items-center gap-2">
         <div className="hidden xl:block"><SystemStatus compact /></div>
-        <button type="button" onClick={() => setIntent(true)} className="hidden h-9 items-center gap-2 rounded-md border border-[var(--border)] px-3 text-xs text-[var(--text-muted)] hover:text-[var(--text)] sm:flex" aria-label="Open intent command"><Command className="h-4 w-4"/><span>Ask IntentFlow</span><kbd className="rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px]">Ctrl K</kbd></button>
+        <button type="button" onClick={() => setIntent(true)} className="flex h-9 items-center gap-2 rounded-md border border-[var(--border)] px-3 text-xs text-[var(--text-muted)] hover:text-[var(--text)]" aria-label="Open intent command"><Command className="h-4 w-4"/><span className="hidden sm:inline">Ask IntentFlow</span><kbd className="hidden rounded border border-[var(--border)] px-1.5 py-0.5 text-[10px] sm:inline">Ctrl K</kbd></button>
         <button type="button" onClick={toggleTheme} className="grid h-9 w-9 place-items-center rounded-md border border-[var(--border)] text-[var(--text-muted)]" aria-label="Toggle theme">{theme==='dark'?<Sun className="h-4 w-4"/>:<Moon className="h-4 w-4"/>}</button>
         <div className="relative" ref={menuRef}>
-          <button type="button" onClick={() => setMenuOpen((value)=>!value)} className="flex h-9 items-center gap-2 rounded-md px-1.5 hover:bg-[var(--hover)]" aria-haspopup="menu" aria-expanded={menuOpen}>
+          <button type="button" onClick={() => setMenuOpen((value)=>!value)} className="flex h-9 items-center gap-2 rounded-md px-1.5 hover:bg-[var(--hover)]" aria-label="Account menu" aria-haspopup="menu" aria-expanded={menuOpen}>
             <span className="grid h-8 w-8 place-items-center rounded-full bg-indigo-600 text-xs font-semibold text-white">{initials}</span>
             <ChevronDown className="hidden h-4 w-4 text-[var(--text-muted)] sm:block" />
           </button>

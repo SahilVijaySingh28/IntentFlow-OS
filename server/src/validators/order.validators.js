@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
+import { isAvailableBusinessDate } from '../utils/dateRange.js'
 import { ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_METHODS, FAILURE_CODES } from '../constants/businessStatuses.js'
 
 const objectIdSchema = z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), 'Invalid MongoDB identifier')
@@ -17,6 +18,7 @@ export const orderListQuerySchema = z.object({
   range: z.preprocess((value) => value === '' ? undefined : value, z.enum(['today','yesterday','last_7_days','last_30_days','last_90_days','this_month','last_month','all_time','custom']).optional()),
   startDate: z.preprocess((value) => value === '' ? undefined : value, z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
   endDate: z.preprocess((value) => value === '' ? undefined : value, z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
+  asOf: z.string().refine(isAvailableBusinessDate).optional(),
   minAmountPaise: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   maxAmountPaise: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
   sortBy: z.enum(['orderDate','totalAmountPaise','orderNumber','status']).default('orderDate'),

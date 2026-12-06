@@ -1,8 +1,42 @@
 import { api } from './api.js'
 
-export async function planWorkflow(input){const response=await api.post('/workflows/plan',input);return response.data.data}
-export async function confirmWorkflow(workflowId,input){const response=await api.post(`/workflows/${workflowId}/confirm`,input);return response.data.data.workflow}
-export async function executeWorkflow(workflowId){const response=await api.post(`/workflows/${workflowId}/execute`,{});return response.data.data.workflow}
-export async function fetchWorkflow(workflowId,signal){const response=await api.get(`/workflows/${workflowId}`,{signal});return response.data.data.workflow}
-export async function fetchWorkflows(params,signal){const clean=Object.fromEntries(Object.entries(params||{}).filter(([,value])=>value!==''&&value!==null&&value!==undefined));const response=await api.get('/workflows',{params:clean,signal});return response.data.data}
-export async function cancelWorkflow(workflowId){const response=await api.post(`/workflows/${workflowId}/cancel`,{});return response.data.data.workflow}
+export async function planWorkflow(input, signal) {
+  const response = await api.post('/workflows/plan', input, { signal, timeout: 30_000 })
+  return response.data.data
+}
+
+export async function confirmWorkflow(id, input, signal) {
+  const response = await api.post(`/workflows/${id}/confirm`, input, { signal })
+  return response.data.data.workflow
+}
+
+export async function executeWorkflow(id, planVersion, signal) {
+  const response = await api.post(`/workflows/${id}/execute`, { planVersion }, { signal, timeout: 45_000 })
+  return response.data.data.workflow
+}
+
+export async function fetchWorkflow(id, signal) {
+  const response = await api.get(`/workflows/${id}`, { signal })
+  return response.data.data.workflow
+}
+
+export async function fetchWorkflows(params, signal) {
+  const filters = Object.fromEntries(Object.entries(params).filter(([, value]) => value != null && value !== ''))
+  const response = await api.get('/workflows', { params: filters, signal })
+  return response.data.data
+}
+
+export async function cancelWorkflow(id, signal) {
+  const response = await api.post(`/workflows/${id}/cancel`, {}, { signal })
+  return response.data.data.workflow
+}
+
+export async function claimBrowserExport(id, stepId, input, signal) {
+  const response = await api.post(`/workflows/${id}/steps/${stepId}/claim`, input, { signal })
+  return response.data.data.claim
+}
+
+export async function acknowledgeBrowserCommand(id, stepId, input, signal) {
+  const response = await api.post(`/workflows/${id}/steps/${stepId}/acknowledge`, input, { signal, timeout: 45_000 })
+  return response.data.data.workflow
+}

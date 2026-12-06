@@ -10,6 +10,7 @@ export const useProductSelectionStore = create((set, get) => ({
     return { selectedIds: next }
   }),
   clearSelection: () => set({ selectedIds: new Set(), comparisonOpen: false }),
+  setSelectedIds: (ids) => set({ selectedIds: new Set(ids.slice(0, 5)) }),
   setComparisonOpen: (comparisonOpen) => set({ comparisonOpen }),
   selectedCount: () => get().selectedIds.size,
 }))

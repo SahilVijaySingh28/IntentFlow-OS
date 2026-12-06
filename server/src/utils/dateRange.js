@@ -30,6 +30,19 @@ export function parseBusinessDate(value) {
   return { parts: { year, month: month - 1, day }, start: utc }
 }
 
+export function businessDateLabel(referenceTime) {
+  return new Date(new Date(referenceTime).getTime() + INDIA_OFFSET_MS).toISOString().slice(0, 10)
+}
+
+export function isAvailableBusinessDate(value) {
+  try {
+    parseBusinessDate(value)
+    return value <= businessDateLabel(new Date())
+  } catch {
+    return false
+  }
+}
+
 export function addCalendarDays(parts, days) {
   return ymd(new Date(Date.UTC(parts.year, parts.month, parts.day + days)))
 }
@@ -68,6 +81,10 @@ export function compareRangeFor(start, end, calendarDayCount) {
 }
 
 export function buildDateRange(query = {}, referenceTime = new Date()) {
+  if (query.asOf) {
+    if (!isAvailableBusinessDate(query.asOf)) throw new RangeError('Invalid reporting date')
+    referenceTime = parseBusinessDate(query.asOf).start
+  }
   const preset = query.range || 'last_30_days'
   const nowParts = getBusinessCalendarNow(referenceTime)
   const todayStart = businessDateToUtc(nowParts)

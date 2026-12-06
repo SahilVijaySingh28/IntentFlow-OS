@@ -114,11 +114,12 @@ export async function getPaymentStatusDistribution(range, authContext) {
   return PAYMENT_STATUSES.map((status) => ({ status, count: counts[status] || 0, percentage: total ? ((counts[status] || 0) / total) * 100 : 0 }))
 }
 
-export async function getFailureAnalysis(range, comparisonRange, authContext) {
+export async function getFailureAnalysis(range, comparisonRange, authContext, failureCode) {
   if (!hasPermission(authContext, 'orders:read')) return null
+  const failureFilter = failureCode ? { status: 'failed', failureCode } : { status: 'failed' }
   const [rows, previousCountRows, previousTotals, totals] = await Promise.all([
-    Order.aggregate([{ $match: { status: 'failed', ...dateRangeFilter('orderDate', range) } }, { $group: { _id: '$failureCode', count: { $sum: 1 }, attemptedValuePaise: { $sum: '$totalAmountPaise' } } }, { $sort: { count: -1, _id: 1 } }]),
-    comparisonRange ? Order.countDocuments({ status: 'failed', ...dateRangeFilter('orderDate', comparisonRange) }) : Promise.resolve(null),
+    Order.aggregate([{ $match: { ...failureFilter, ...dateRangeFilter('orderDate', range) } }, { $group: { _id: '$failureCode', count: { $sum: 1 }, attemptedValuePaise: { $sum: '$totalAmountPaise' } } }, { $sort: { count: -1, _id: 1 } }]),
+    comparisonRange ? Order.countDocuments({ ...failureFilter, ...dateRangeFilter('orderDate', comparisonRange) }) : Promise.resolve(null),
     comparisonRange ? Order.aggregate([{ $match: dateRangeFilter('orderDate', comparisonRange) }, { $group: { _id: null, total: { $sum: 1 } } }]) : Promise.resolve([]),
     Order.aggregate([{ $match: dateRangeFilter('orderDate', range) }, { $group: { _id: null, total: { $sum: 1 }, failed: { $sum: { $cond: [{ $eq: ['$status', 'failed'] }, 1, 0] } } } }]),
   ])
@@ -131,6 +132,7 @@ export async function getFailureAnalysis(range, comparisonRange, authContext) {
   const previousFailedRate = previousCountRows !== null && previousTotalOrders ? (previousCountRows / previousTotalOrders) * 100 : null
   return {
     totalFailed,
+    totalOrders,
     failedOrderRatePercent: totalOrders ? (totalFailed / totalOrders) * 100 : null,
     previousFailedCount: previousCountRows,
     previousFailedOrderRatePercent: previousFailedRate,

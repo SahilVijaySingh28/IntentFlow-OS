@@ -1,19 +1,170 @@
-import { useEffect,useRef,useState } from 'react'
-import { AlertCircle, RefreshCw } from 'lucide-react'
-import { fetchWorkflows,fetchWorkflow,confirmWorkflow,executeWorkflow,cancelWorkflow } from '../services/workflow.service.js'
+import { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { RefreshCw } from 'lucide-react'
+import WorkflowPanel from '../components/intent/WorkflowPanel.jsx'
+import { useAuthStore } from '../stores/authStore.js'
+import { useWorkflowStore } from '../stores/workflowStore.js'
+import { useWorkspaceObservation } from '../hooks/useWorkspaceState.js'
+import { fetchWorkflows, fetchWorkflow, confirmWorkflow, executeWorkflow, cancelWorkflow } from '../services/workflow.service.js'
 import { getApiError } from '../services/api.js'
-import { formatDateTime,statusLabel } from '../utils/formatters.js'
+import { formatDateTime, statusLabel } from '../utils/formatters.js'
 
-export default function Workflows(){
-  const [data,setData]=useState(null);const [loading,setLoading]=useState(true);const [error,setError]=useState(null);const [detail,setDetail]=useState(null);const [actionLoading,setActionLoading]=useState(false);const [actionError,setActionError]=useState(null);const controller=useRef(null)
-  async function load(signal){setLoading(true);setError(null);try{setData(await fetchWorkflows({page:1,limit:20},signal))}catch(requestError){if(requestError?.code!=='ERR_CANCELED')setError(getApiError(requestError))}finally{setLoading(false)}}
-  useEffect(()=>{controller.current?.abort();const next=new AbortController();controller.current=next;fetchWorkflows({page:1,limit:20},next.signal).then(setData).catch((requestError)=>{if(requestError?.code!=='ERR_CANCELED')setError(getApiError(requestError))}).finally(()=>setLoading(false));return()=>next.abort()},[])
-  async function openDetail(id){try{setActionError(null);setDetail(await fetchWorkflow(id))}catch(requestError){setActionError(getApiError(requestError))}}
-  async function approve(){if(!detail?.confirmation)return;setActionLoading(true);setActionError(null);try{const updated=await confirmWorkflow(detail.id,{confirmationId:detail.confirmation.id,planVersion:detail.planVersion,decision:'approve'});setDetail(updated);await load()}catch(requestError){setActionError(getApiError(requestError))}finally{setActionLoading(false)}}
-  async function reject(){if(!detail)return;setActionLoading(true);try{setDetail(await confirmWorkflow(detail.id,{confirmationId:detail.confirmation.id,planVersion:detail.planVersion,decision:'reject'}))}catch(requestError){setActionError(getApiError(requestError))}finally{setActionLoading(false)}}
-  async function execute(){if(!detail)return;setActionLoading(true);setActionError(null);try{setDetail(await executeWorkflow(detail.id));await load()}catch(requestError){setActionError(getApiError(requestError))}finally{setActionLoading(false)}}
-  async function cancel(){if(!detail)return;setActionLoading(true);try{setDetail(await cancelWorkflow(detail.id));await load()}catch(requestError){setActionError(getApiError(requestError))}finally{setActionLoading(false)}}
-  const workflows=data?.workflows||[]
-  return <div className="space-y-5"><header className="flex items-start justify-between"><div><p className="text-xs font-semibold uppercase text-indigo-500">Intelligence</p><h1 className="mt-1 text-2xl font-semibold">Workflows</h1><p className="mt-1 text-sm text-[var(--text-muted)]">Persisted intent plans and execution results.</p></div><button type="button" onClick={()=>load(controller.current?.signal)} className="grid h-10 w-10 place-items-center rounded-md border border-[var(--border)] bg-[var(--card)]" aria-label="Refresh workflows"><RefreshCw className="h-4 w-4" /></button></header>
-  {loading?<div className="h-72 animate-pulse rounded-lg border border-[var(--border)] bg-[var(--card)]"/>:error?<div className="rounded-lg border border-red-500/30 bg-red-500/5 p-6"><AlertCircle className="inline h-5 w-5 text-red-400"/> <span className="text-sm">{error.message}</span></div>:<article className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)]"><div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead className="bg-[var(--surface)] text-xs text-[var(--text-muted)]"><tr><th className="px-4 py-3">Objective</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Steps</th><th className="px-4 py-3">Created</th><th className="px-4 py-3"></th></tr></thead><tbody>{workflows.length?workflows.map((workflow)=><tr key={workflow.id} className="border-t border-[var(--border)]"><td className="px-4 py-3 font-medium">{workflow.originalIntent}</td><td className="px-4 py-3">{statusLabel(workflow.status)}</td><td className="px-4 py-3">{workflow.completedSteps}/{workflow.totalSteps}</td><td className="px-4 py-3 text-[var(--text-muted)]">{formatDateTime(workflow.createdAt)}</td><td className="px-4 py-3"><button type="button" onClick={()=>openDetail(workflow.id)} className="rounded-md border border-[var(--border)] px-2 py-1 text-xs">View</button></td></tr>):<tr><td colSpan="5" className="px-4 py-12 text-center text-[var(--text-muted)]">No workflows created yet.</td></tr>}</tbody></table></div></article>}
-  {detail&&<div className="fixed inset-0 z-40 flex justify-end bg-slate-950/60" onMouseDown={(event)=>{if(event.target===event.currentTarget)setDetail(null)}}><aside className="h-full w-full max-w-xl overflow-y-auto border-l border-[var(--border)] bg-[var(--card)] p-5"><div className="flex justify-between"><div><p className="text-xs text-[var(--text-muted)]">Workflow details</p><h2 className="mt-1 text-lg font-semibold">{detail.originalIntent}</h2></div><button type="button" onClick={()=>setDetail(null)} className="h-9 rounded-md border border-[var(--border)] px-3 text-sm">Close</button></div><p className="mt-3 text-sm">Status: {statusLabel(detail.status)}</p>{detail.confirmation&&<section className="mt-4 rounded-md border border-amber-500/30 bg-amber-500/5 p-3"><h3 className="text-sm font-semibold">Confirmation preview</h3>{detail.confirmation.preview?.map((item)=><div key={item.stepId} className="mt-2 text-xs text-[var(--text-muted)]">{item.preview?<><p>{item.preview.sku?'Product: '+item.preview.sku:'Product ID: '+item.preview.productId}</p><p>Current stock: {item.preview.currentStock}</p><p>{statusLabel(item.preview.operation)}: {item.preview.quantity} units</p><p>Proposed stock: {item.preview.proposedStock}</p><p>Record version: {item.preview.recordVersion}</p></>:<p>{item.actionName}: {JSON.stringify(item.parameters)}</p>}</div>)}</section>}<section className="mt-4 space-y-2">{detail.plan?.map((step)=><div key={step.stepId} className="rounded-md border border-[var(--border)] p-3"><p className="text-sm font-medium">{step.stepId} · {step.actionId}</p><p className="mt-1 text-xs text-[var(--text-muted)]">{statusLabel(step.status)}</p>{step.error&&<p className="mt-1 text-xs text-red-400">{step.error.code}: {step.error.message}</p>}</div>)}</section>{actionError&&<p className="mt-3 text-sm text-red-400">{actionError.message}</p>}<div className="mt-5 flex flex-wrap justify-end gap-2">{detail.confirmation?.status==='pending'&&<><button type="button" disabled={actionLoading} onClick={reject} className="h-9 rounded-md border border-[var(--border)] px-3 text-sm">Reject</button><button type="button" disabled={actionLoading} onClick={approve} className="h-9 rounded-md bg-indigo-600 px-3 text-sm text-white">Approve</button></>}{detail.status==='pending'&&(!detail.confirmation||detail.confirmation.status==='approved')&&<button type="button" disabled={actionLoading} onClick={execute} className="h-9 rounded-md bg-indigo-600 px-3 text-sm text-white">Execute workflow</button>}<button type="button" disabled={actionLoading||['completed','failed','cancelled','partially_completed'].includes(detail.status)} onClick={cancel} className="h-9 rounded-md border border-[var(--border)] px-3 text-sm">Cancel</button></div></aside></div>}</div>}
+const filters = ['pending', 'running', 'awaiting_confirmation', 'awaiting_client', 'completed', 'partially_completed', 'failed', 'uncertain', 'cancelled']
+const buttonClass = 'rounded-md border border-[var(--border)] px-3 py-2 text-xs disabled:opacity-50'
+
+export default function Workflows() {
+  const account = useAuthStore((state) => state.user?.id)
+  return <WorkflowHistory key={account} />
+}
+
+function WorkflowHistory() {
+  const [search, setSearch] = useSearchParams()
+  const workflowId = search.get('workflow')
+  const status = search.get('status') || ''
+  const page = Math.max(1, Number(search.get('page')) || 1)
+  const [data, setData] = useState(null)
+  const [error, setError] = useState(null)
+  const [listVersion, refresh] = useState(0)
+  const [loadedDetail, setDetail] = useState(null)
+  const [detailError, setDetailError] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const actions = useRef(null)
+  const detail = loadedDetail?.id === workflowId ? loadedDetail : null
+  useWorkspaceObservation('/workflows', { data: Boolean(data), error })
+
+  function updateSearch(changes) {
+    setSearch((current) => {
+      const next = new URLSearchParams(current)
+      for (const [key, value] of Object.entries(changes)) {
+        if (value) next.set(key, value)
+        else next.delete(key)
+      }
+      return next
+    })
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchWorkflows({ page, limit: 20, status }, controller.signal).then((result) => {
+      if (!controller.signal.aborted) { setData(result); setError(null) }
+    }).catch((reason) => {
+      if (!controller.signal.aborted) setError(getApiError(reason))
+    })
+    return () => controller.abort()
+  }, [page, status, listVersion])
+
+  useEffect(() => {
+    if (!workflowId) return
+    const controller = new AbortController()
+    fetchWorkflow(workflowId, controller.signal).then((result) => {
+      if (!controller.signal.aborted) { setDetail(result); setDetailError(null) }
+    }).catch((reason) => {
+      if (!controller.signal.aborted) setDetailError(getApiError(reason))
+    })
+    return () => { controller.abort(); actions.current?.abort(); actions.current = null }
+  }, [workflowId])
+
+  useEffect(() => {
+    if (detail?.status !== 'running' || busy) return
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      fetchWorkflow(detail.id, controller.signal).then((result) => {
+        if (!controller.signal.aborted) {
+          setDetail(result)
+          if (result.status !== 'running') refresh((value) => value + 1)
+        }
+      }).catch((reason) => {
+        if (!controller.signal.aborted) setDetailError(getApiError(reason))
+      })
+    }, 1800)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [busy, detail])
+
+  async function perform(operation, track = false) {
+    if (actions.current || !detail) return
+    const controller = new AbortController()
+    actions.current = controller
+    setBusy(true)
+    setDetailError(null)
+    try {
+      const result = await operation(detail, controller.signal)
+      if (!controller.signal.aborted) {
+        setDetail(result)
+        refresh((value) => value + 1)
+        if (track && (result.canRunBrowserCommands || result.continuationPending)) useWorkflowStore.getState().track(result)
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) setDetailError(getApiError(reason))
+    } finally {
+      if (actions.current === controller) {
+        actions.current = null
+        setBusy(false)
+      }
+    }
+  }
+
+  function openWorkflow(id) {
+    setDetailError(null)
+    setBusy(false)
+    updateSearch({ workflow: id })
+  }
+
+  return (
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-2xl font-semibold">Workflows</h1>
+        <div className="flex items-center gap-2">
+          <select aria-label="Filter workflows by status" className="rounded-md border border-[var(--border)] bg-[var(--card)] p-2 text-sm" value={status} onChange={(event) => updateSearch({ status: event.target.value, page: null })}>
+            <option value="">All statuses</option>
+            {filters.map((item) => <option key={item} value={item}>{statusLabel(item)}</option>)}
+          </select>
+          <button type="button" onClick={() => refresh((value) => value + 1)} className={buttonClass} aria-label="Refresh workflows"><RefreshCw className="h-4 w-4" /></button>
+        </div>
+      </header>
+      {error && <p role="alert" className="text-sm text-red-500">{error.message}</p>}
+      {!data && !error && <p role="status" className="text-sm">Loading workflows…</p>}
+      {data && <article className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)]">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="bg-[var(--surface)] text-xs text-[var(--text-muted)]">
+              <tr>{['Objective', 'Status', 'Steps', 'Created', 'Execution time'].map((title) => <th key={title} className="px-4 py-3">{title}</th>)}<th><span className="sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody>
+              {data.workflows.map((workflow) => <tr key={workflow.id} className="border-t border-[var(--border)]">
+                <td className="px-4 py-3 font-medium">{workflow.originalIntent}</td>
+                <td className="px-4 py-3">{statusLabel(workflow.status)}</td>
+                <td className="px-4 py-3">{workflow.completedSteps}/{workflow.totalSteps}</td>
+                <td className="px-4 py-3">{formatDateTime(workflow.createdAt)}</td>
+                <td className="px-4 py-3">{workflow.metrics?.executionDurationMs > 0 ? `${workflow.metrics.executionDurationMs} ms` : '—'}</td>
+                <td className="px-4 py-3"><button type="button" className={buttonClass} onClick={() => openWorkflow(workflow.id)}>View</button></td>
+              </tr>)}
+              {!data.workflows.length && <tr><td colSpan="6" className="px-4 py-10 text-center text-[var(--text-muted)]">No workflows match this filter.</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--border)] p-3 text-xs">
+          <span>Page {page} of {data.pagination.totalPages || 1}</span>
+          <div className="flex gap-2">
+            <button type="button" className={buttonClass} disabled={page <= 1} onClick={() => updateSearch({ page: page - 1 })}>Previous</button>
+            <button type="button" className={buttonClass} disabled={page >= data.pagination.totalPages} onClick={() => updateSearch({ page: page + 1 })}>Next</button>
+          </div>
+        </div>
+      </article>}
+      {workflowId && <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/60" onMouseDown={(event) => { if (event.target === event.currentTarget) openWorkflow(null) }}>
+        <aside role="dialog" aria-modal="true" aria-labelledby="workflow-detail-title" className="h-full w-full max-w-xl overflow-y-auto border-l border-[var(--border)] bg-[var(--card)] p-5">
+          <div className="mb-4 flex justify-between gap-2">
+            <h2 id="workflow-detail-title" className="text-lg font-semibold">{detail?.originalIntent || 'Workflow details'}</h2>
+            <button type="button" onClick={() => openWorkflow(null)} className={buttonClass}>Close</button>
+          </div>
+          {detail ? <WorkflowPanel workflow={detail} busy={busy} error={detailError}
+            onRefresh={() => perform((item, signal) => fetchWorkflow(item.id, signal))}
+            onExecute={() => perform((item, signal) => executeWorkflow(item.id, item.planVersion, signal), true)}
+            onCancel={() => perform((item, signal) => cancelWorkflow(item.id, signal))}
+            onConfirm={(decision) => perform((item, signal) => confirmWorkflow(item.id, { confirmationId: item.confirmation.id, planVersion: item.planVersion, decision }, signal))}
+          /> : detailError ? <p role="alert" className="text-sm text-red-500">{detailError.message}</p> : <p role="status" className="text-sm">Loading workflow…</p>}
+          {detail?.canRunBrowserCommands && <button type="button" className={`mt-3 ${buttonClass}`} onClick={() => useWorkflowStore.getState().track(detail)}>Resume browser steps</button>}
+        </aside>
+      </div>}
+    </div>
+  )
+}

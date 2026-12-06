@@ -1,60 +1,246 @@
-import mongoose from 'mongoose'
 import { z } from 'zod'
 import { registerAction } from '../engine/actionRegistry.js'
-import { listOrders, getOrderById, updateOrderStatus, cancelOrder } from '../services/order.service.js'
+import { rangeParameters } from '../engine/goalResolver.js'
+import { outputReference } from '../engine/workflowValidator.js'
+import { listOrders, getOrderById, getOrderByNumber, updateOrderStatus, cancelOrder } from '../services/order.service.js'
 import { listProducts, getProductById, getProductBySku, getLowStockProducts, compareProducts, updateProductStock } from '../services/product.service.js'
-import { getDashboardOverview } from '../services/dashboard.service.js'
 import { generateReport, getReportById } from '../services/report.service.js'
-import { getFailureAnalysis } from '../services/analytics.service.js'
+import { getFailureAnalysis, getSalesSummary, getOrderSummary, getInventorySummary } from '../services/analytics.service.js'
+import { buildDateRange, isAvailableBusinessDate } from '../utils/dateRange.js'
+import { orderListQuerySchema, orderStatusSchema, orderCancelSchema } from '../validators/order.validators.js'
+import { productListQuerySchema, productStockSchema, productCompareSchema } from '../validators/product.validators.js'
+import { reportGenerateSchema } from '../validators/report.validators.js'
+import { FAILURE_CODES } from '../constants/businessStatuses.js'
 
-const objectId = z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), 'Invalid MongoDB identifier')
-const range = z.enum(['today','yesterday','last_7_days','last_30_days','last_90_days','this_month','last_month','all_time','custom'])
+const objectId = z.string().regex(/^[a-f\d]{24}$/i)
+const sampleId = '507f1f77bcf86cd799439011'
+const range = z.enum(['today', 'yesterday', 'last_7_days', 'last_30_days', 'last_90_days', 'this_month', 'last_month', 'all_time', 'custom'])
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const rangeFields = { range: range.default('all_time'), startDate: date.optional(), endDate: date.optional() }
+const rangeSchema = z.strictObject(rangeFields).refine(validRange)
+const number = z.number().int().nonnegative()
+const versionFields = { id: sampleId, expectedVersion: 0 }
+const versioned = z.looseObject({ id: objectId, expectedVersion: number, status: z.string() })
+const page = z.looseObject({ totalRecords: number, page: number, limit: number, totalPages: number })
+const orderSummary = z.looseObject({ totalMatchingOrders: number, matchingFailedOrders: number })
+const product = versioned.extend({ sku: z.string(), stock: number, reorderLevel: number, pricePaise: number, stockClassification: z.string() })
+const comparison = z.looseObject({
+  products: z.array(product).min(2).max(5),
+  summary: z.looseObject({ lowestPricePaise: number, highestStock: number, lowestPriceProductIds: z.array(objectId), highestStockProductIds: z.array(objectId) }),
+})
+const windowSchema = z.looseObject({ preset: z.string(), start: z.iso.datetime(), end: z.iso.datetime() })
+const failure = z.looseObject({
+  totalFailed: number, totalOrders: number, attemptedOrderValuePaise: number,
+  failedOrderRatePercent: z.number().nullable(), codes: z.array(z.looseObject({ code: z.string(), count: number })).max(10),
+  range: windowSchema, failureCode: z.enum(FAILURE_CODES).nullable(),
+})
+const report = z.looseObject({ id: objectId, reportNumber: z.string(), reportType: z.string(), format: z.enum(['pdf', 'csv']), status: z.literal('completed'), recordCount: number, filters: z.record(z.string(), z.unknown()), summary: z.record(z.string(), z.unknown()) })
+const sales = z.looseObject({ range: windowSchema, realizedSalesPaise: number, deliveredPaidOrderCount: number })
+const defaultPlan = ({ parameters }) => ({ parameters })
+const orders = ['orders:read']
+const inventory = ['inventory:read']
+const compare = [...inventory, 'inventory:compare']
+const salesPermissions = ['analytics:read', ...orders]
+const reportRead = ['reports:read_own']
+const capabilities = {
+  'orders.list': 'orders_listed', 'orders.get': 'order_inspected', 'orders.analyzeFailures': 'order_failures_analyzed',
+  'orders.updateStatus': 'order_status_updated', 'orders.cancel': 'order_cancelled', 'inventory.list': 'inventory_listed',
+  'inventory.get': 'product_inspected', 'inventory.lowStock': 'restocking_inventory_listed',
+  'inventory.compare': 'products_compared', 'inventory.updateStock': 'stock_updated', 'analytics.salesSummary': 'sales_summarized',
+  'analytics.compareSales': 'sales_periods_compared', 'analytics.orderSummary': 'orders_summarized', 'analytics.inventorySummary': 'inventory_summarized',
+  'reports.generate': 'report_generated', 'reports.get': 'report_retrieved', 'ui.applyFilters': 'filters_applied',
+  'ui.openOrderDetails': 'order_details_opened', 'ui.openProductDetails': 'product_details_opened', 'ui.showComparison': 'comparison_shown',
+  'ui.openReport': 'report_opened', 'ui.highlightSection': 'section_highlighted',
+}
 
-function register(definition) {
-  registerAction(definition)
+function validRange(filters) {
+  if (filters.range !== 'custom') return !filters.startDate && !filters.endDate
+  if (!filters.startDate || !filters.endDate) return false
+  try {
+    buildDateRange(filters)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function backend(id, name, requiredPermissions, parameterSchema, outputSchema, handler, settings = {}) {
+  const module = id.split('.')[0]
+  const { fact, requires = [], plan = defaultPlan, estimatedCost = 2, requiresConfirmation = false, mutatesState = requiresConfirmation, referenceFields = {}, verify } = settings
+  registerAction({
+    id, name, description: name, module, requiredPermissions, parameterSchema, outputSchema,
+    outputContract: Object.fromEntries(Object.entries(outputSchema.shape || {}).map(([key, field]) => [key, field.def.type])),
+    executionTarget: 'backend', capability: capabilities[id] || fact, requires, provides: [fact], estimatedCost, mutatesState,
+    requiresConfirmation, retryPolicy: { automaticRetry: false }, handler, plan, referenceFields, verify, verificationKey: id,
+    verificationStrategy: mutatesState ? 'Validate the result and read the authoritative record.' : 'Validate the returned result and its scope.',
+  })
+}
+
+function mutationPlan(type, idKey, alternateKey, extra) {
+  return ({ parameters }) => {
+    const { [idKey]: id, [alternateKey]: alternate, ...change } = parameters
+    return {
+      requires: [{ type, parameters: id ? { [idKey]: id } : { [alternateKey]: alternate } }],
+      parameters: ([source]) => ({
+        ...extra, ...change, [idKey]: outputReference(source, 'id'), expectedVersion: outputReference(source, 'expectedVersion'),
+      }),
+    }
+  }
+}
+const itemLookup = (idKey, altKey) => z.strictObject({ [idKey]: objectId.optional(), [altKey]: z.string().trim().min(1).max(80).optional() })
+  .refine((parameters) => Boolean(parameters[idKey]) !== Boolean(parameters[altKey]))
+
+const routeKeys = {
+  '/dashboard': ['range', 'startDate', 'endDate', 'asOf'],
+  '/orders': ['status', 'range', 'startDate', 'endDate', 'asOf', 'search', 'failureCode', 'paymentStatus', 'paymentMethod', 'customerId', 'productId', 'sortBy', 'sortOrder', 'page'],
+  '/inventory': ['stockStatus', 'category', 'status', 'search', 'sortBy', 'sortOrder', 'minPricePaise', 'maxPricePaise', 'page'],
+  '/reports': ['reportType', 'status', 'page', 'limit'],
+  '/workflows': [], '/action-history': [], '/profile': [],
+}
+const filterSchema = z.record(z.string(), z.string().max(120))
+function validFilters({ route, filters = {} }) {
+  if (Object.keys(filters).some((key) => !routeKeys[route]?.includes(key))) return false
+  const { asOf, ...dateFilters } = filters
+  if (asOf && (!filters.range || !isAvailableBusinessDate(asOf))) return false
+  if (route === '/orders') return orderListQuerySchema.safeParse(filters).success && validRange(filters)
+  if (route === '/inventory') return productListQuerySchema.safeParse(filters).success
+  if (route === '/dashboard') return rangeSchema.safeParse(dateFilters).success
+  return Object.keys(filters).length === 0
+}
+
+function frontend(id, name, permissions, parameterSchema, command, fact, plan, route) {
+  registerAction({
+    id, name, description: name, module: 'ui', requiredPermissions: permissions, parameterSchema,
+    executionTarget: 'frontend', capability: route ? 'workspace_navigated' : capabilities[id] || fact, requires: [], provides: [fact], estimatedCost: 1,
+    mutatesState: false, requiresConfirmation: false, retryPolicy: { automaticRetry: false },
+    outputContract: { frontendCommand: 'object' }, frontendCommand: { command, ...(route ? { route } : {}) },
+    verificationStrategy: 'Wait for browser execution and acknowledgment.', plan,
+  })
+}
+
+function presentation(parameters) {
+  return (outcome) => outcome.source ? {
+    dependencyIds: [outcome.source],
+    parameters: parameters(outcome.parameters, { stepId: outcome.source }),
+  } : null
 }
 
 export function registerApplicationActions() {
-  const schemas = {
-    range: z.object({ range: range.optional(), startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).strict(),
-    orderList: z.object({ page:z.number().int().min(1).max(100000).optional(), limit:z.number().int().min(1).max(100).optional(), sortBy:z.enum(['orderDate','totalAmountPaise','orderNumber','status']).optional(), sortOrder:z.enum(['asc','desc']).optional(), status: z.enum(['pending','confirmed','processing','shipped','delivered','cancelled','failed']).optional(), paymentStatus:z.enum(['pending','paid','failed','refunded']).optional(), paymentMethod:z.enum(['upi','card','net_banking','cash_on_delivery','wallet']).optional(), failureCode: z.enum(['PAYMENT_TIMEOUT','PAYMENT_DECLINED','INSUFFICIENT_STOCK','INVALID_ADDRESS','SERVICE_UNAVAILABLE','UNKNOWN_ERROR']).optional(), search: z.string().trim().max(120).optional(), range: range.optional() }).strict(),
-  }
+  backend('orders.list', 'Retrieve filtered orders', orders,
+    orderListQuerySchema.refine(validRange), z.looseObject({ orders: z.array(versioned), pagination: page, summary: orderSummary, filters: z.record(z.string(), z.unknown()) }),
+    (p, auth) => listOrders(p, auth, auth.workflowReferenceTime), { fact: 'filtered_orders' })
+  backend('orders.get', 'Retrieve order details', orders, itemLookup('orderId', 'orderNumber'), versioned,
+    (p, auth) => p.orderId ? getOrderById(p.orderId, auth) : getOrderByNumber(p.orderNumber, auth),
+    { fact: 'order_details', referenceFields: versionFields })
+  backend('orders.analyzeFailures', 'Analyze order failures', orders,
+    z.strictObject({ ...rangeFields, failureCode: z.enum(FAILURE_CODES).optional() }).refine(validRange), failure,
+    async (p, auth) => {
+      const { range, comparisonRange } = buildDateRange(p, auth.workflowReferenceTime)
+      return { ...await getFailureAnalysis(range, comparisonRange, auth, p.failureCode), range, failureCode: p.failureCode ?? null }
+    }, { fact: 'failure_analysis', estimatedCost: 3, referenceFields: { analysis: {
+      totalFailed: 0, totalOrders: 0, attemptedOrderValuePaise: 0, failedOrderRatePercent: null, codes: [],
+      range: { preset: 'all_time', start: '1970-01-01T00:00:00.000Z', end: '2026-01-01T00:00:00.000Z' }, failureCode: null,
+    } } })
+  backend('orders.updateStatus', 'Update order status', ['orders:update'], orderStatusSchema.extend({ orderId: objectId }), versioned,
+    ({ orderId, ...p }, auth) => updateOrderStatus(orderId, p, auth), {
+      fact: 'updated_order', requires: ['order_details'], estimatedCost: 5, requiresConfirmation: true,
+      referenceFields: { orderId: sampleId, status: 'confirmed', recordVersion: 0 },
+      plan: mutationPlan('order_details', 'orderId', 'orderNumber'),
+      verify: (p, auth) => getOrderById(p.orderId, auth),
+    })
+  backend('orders.cancel', 'Cancel order', ['orders:cancel'], orderCancelSchema.extend({ orderId: objectId }), versioned,
+    ({ orderId, ...p }, auth) => cancelOrder(orderId, p, auth), {
+      fact: 'cancelled_order', requires: ['order_details'], estimatedCost: 5, requiresConfirmation: true,
+      referenceFields: { orderId: sampleId, status: 'cancelled', recordVersion: 0 },
+      plan: mutationPlan('order_details', 'orderId', 'orderNumber', { reason: 'Intent workflow cancellation' }),
+      verify: (p, auth) => getOrderById(p.orderId, auth),
+    })
 
-  const definitions = [
-    { id:'orders.list', name:'List orders', description:'Retrieve filtered order records.', module:'orders', requiredPermissions:['orders:read'], parameterSchema:schemas.orderList, outputContract:{ matchingOrders:'array', pagination:'object', summary:'object' }, executionTarget:'backend', capability:'orders_listed', requires:['validated_order_filters'], provides:['order_results'], preconditions:['orders permission'], estimatedCost:2, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>listOrders(parameters, authContext), verificationStrategy:'Verify response pagination and returned filter summary.' },
-    { id:'orders.get', name:'Get order', description:'Retrieve one order by identifier or order number.', module:'orders', requiredPermissions:['orders:read'], parameterSchema:z.object({ orderId:objectId.optional(), orderNumber:z.string().trim().min(3).max(40).optional() }).strict(), outputContract:{ order:'object', expectedVersion:'integer' }, executionTarget:'backend', capability:'order_inspected', requires:['resolved_order'], provides:['order_details','current_order_version'], preconditions:['orders permission'], estimatedCost:2, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>getOrderById(parameters.orderId, authContext), verificationStrategy:'Verify identifier exists and returned status/version.' },
-    { id:'orders.analyzeFailures', name:'Analyze failed orders', description:'Analyze stored order failure categories and rates.', module:'orders', requiredPermissions:['orders:read'], parameterSchema:schemas.range, outputContract:{ failureCount:'integer', failureDistribution:'array', failureRate:'number' }, executionTarget:'backend', capability:'order_failures_analyzed', requires:['validated_date_range'], provides:['failure_analysis'], preconditions:['orders permission'], estimatedCost:3, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>{ const rangeFilters={range:parameters.range||'all_time'}; const {buildDateRange}=await import('../utils/dateRange.js'); const {range,comparisonRange}=buildDateRange(rangeFilters); return getFailureAnalysis(range,comparisonRange,authContext) }, verificationStrategy:'Verify analysis range and total failed-order count.' },
-    { id:'orders.updateStatus', name:'Update order status', description:'Apply a permitted order status transition.', module:'orders', requiredPermissions:['orders:update'], parameterSchema:z.object({ orderId:objectId, status:z.enum(['confirmed','processing','shipped','delivered','cancelled','failed']), expectedVersion:z.number().int().min(0) }).strict(), outputContract:{ order:'object', resultingStatus:'string' }, executionTarget:'backend', capability:'order_status_updated', requires:['resolved_order','current_order_version','approved_status_change'], provides:['updated_order'], preconditions:['orders:update permission','eligible transition'], estimatedCost:5, mutatesState:true, requiresConfirmation:true, retryPolicy:{automaticRetry:false}, handler:async (parameters, authContext)=>updateOrderStatus(parameters.orderId, {status:parameters.status,expectedVersion:parameters.expectedVersion}, authContext), verificationStrategy:'Re-read order and verify status and version.' },
-    { id:'orders.cancel', name:'Cancel order', description:'Cancel an eligible order.', module:'orders', requiredPermissions:['orders:cancel'], parameterSchema:z.object({ orderId:objectId, expectedVersion:z.number().int().min(0), reason:z.string().trim().min(3).max(500) }).strict(), outputContract:{ order:'object', resultingStatus:'cancelled' }, executionTarget:'backend', capability:'order_cancelled', requires:['resolved_order','current_order_version','approved_cancellation','cancellation_reason'], provides:['cancelled_order'], preconditions:['orders:cancel permission','eligible order state'], estimatedCost:5, mutatesState:true, requiresConfirmation:true, retryPolicy:{automaticRetry:false}, handler:async (parameters, authContext)=>cancelOrder(parameters.orderId, {reason:parameters.reason,expectedVersion:parameters.expectedVersion}, authContext), verificationStrategy:'Re-read order and verify cancelled status/version.' },
-    { id:'inventory.list', name:'List inventory', description:'Retrieve filtered product inventory.', module:'inventory', requiredPermissions:['inventory:read'], parameterSchema:z.object({ search:z.string().trim().max(120).optional(), category:z.string().trim().max(80).optional(), status:z.enum(['active','inactive','discontinued']).optional(), stockStatus:z.enum(['healthy','low_stock','out_of_stock','reorder_needed']).optional() }).strict(), outputContract:{ products:'array', pagination:'object', summary:'object' }, executionTarget:'backend', capability:'inventory_listed', requires:['validated_inventory_filters'], provides:['inventory_results'], preconditions:['inventory:read permission'], estimatedCost:2, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>listProducts(parameters, authContext), verificationStrategy:'Verify pagination and stock filter summary.' },
-    { id:'inventory.get', name:'Get product', description:'Retrieve a product by identifier or SKU.', module:'inventory', requiredPermissions:['inventory:read'], parameterSchema:z.object({ productId:objectId.optional(), sku:z.string().trim().min(1).max(80).optional() }).strict(), outputContract:{ product:'object', expectedVersion:'integer' }, executionTarget:'backend', capability:'product_inspected', requires:['resolved_product'], provides:['product_details','current_product_version'], preconditions:['inventory:read permission'], estimatedCost:2, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>parameters.productId?getProductById(parameters.productId,authContext):getProductBySku(parameters.sku,authContext), verificationStrategy:'Verify SKU or identifier and returned stock/version.' },
-    { id:'inventory.lowStock', name:'Find restocking inventory', description:'Retrieve low-stock or reorder-needed products.', module:'inventory', requiredPermissions:['inventory:read'], parameterSchema:z.object({ category:z.string().trim().max(80).optional(), stockStatus:z.enum(['low_stock','out_of_stock','reorder_needed']).default('reorder_needed') }).strict(), outputContract:{ products:'array' }, executionTarget:'backend', capability:'restocking_inventory_listed', requires:['validated_stock_classification'], provides:['restocking_products'], preconditions:['inventory:read permission'], estimatedCost:2, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>getLowStockProducts(parameters,authContext), verificationStrategy:'Verify each stock classification against reorder level.' },
-    { id:'inventory.compare', name:'Compare products', description:'Compare two to five actual products.', module:'inventory', requiredPermissions:['inventory:read','inventory:compare'], parameterSchema:z.object({ productIds:z.array(objectId).min(2).max(5) }).strict(), outputContract:{ products:'array', comparisonSummary:'object' }, executionTarget:'backend', capability:'products_compared', requires:['resolved_product_ids'], provides:['product_comparison'], preconditions:['inventory read and compare permissions'], estimatedCost:2, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>compareProducts(parameters.productIds,authContext), verificationStrategy:'Verify all requested identifiers are returned exactly once.' },
-    { id:'inventory.updateStock', name:'Update product stock', description:'Increase, decrease or set product stock.', module:'inventory', requiredPermissions:['inventory:update'], parameterSchema:z.object({ productId:objectId, operation:z.enum(['increase','decrease','set']), quantity:z.number().int().min(0).max(1000000), expectedVersion:z.number().int().min(0), reason:z.string().trim().min(3).max(500) }).strict(), outputContract:{ previousStock:'integer', updatedStock:'integer', updatedRecordVersion:'integer', product:'object' }, executionTarget:'backend', capability:'stock_updated', requires:['resolved_product','current_stock','current_product_version','approved_stock_change'], provides:['updated_product'], preconditions:['inventory:update permission','eligible product state'], estimatedCost:5, mutatesState:true, requiresConfirmation:true, retryPolicy:{automaticRetry:false}, handler:async (parameters, authContext)=>updateProductStock(parameters.productId,{operation:parameters.operation,quantity:parameters.quantity,expectedVersion:parameters.expectedVersion,reason:parameters.reason},authContext), verificationStrategy:'Re-read product and verify resulting stock and version.' },
-    { id:'analytics.salesSummary', name:'Sales summary', description:'Retrieve realized sales and period comparison.', module:'analytics', requiredPermissions:['analytics:read','orders:read'], parameterSchema:schemas.range, outputContract:{ salesSummary:'object' }, executionTarget:'backend', capability:'sales_summarized', requires:['validated_date_range'], provides:['sales_summary'], preconditions:['analytics and orders permissions'], estimatedCost:3, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>getDashboardOverview(parameters,authContext), verificationStrategy:'Verify range and delivered-paid recognition fields.' },
-    { id:'analytics.compareSales', name:'Compare sales periods', description:'Compare sales between validated periods.', module:'analytics', requiredPermissions:['analytics:read','orders:read'], parameterSchema:z.object({ currentRange:range, previousRange:range.optional() }).strict(), outputContract:{ currentSummary:'object', previousSummary:'object' }, executionTarget:'backend', capability:'sales_periods_compared', requires:['current_date_range','previous_date_range'], provides:['sales_comparison'], preconditions:['analytics and orders permissions'], estimatedCost:3, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>getDashboardOverview({range:parameters.currentRange},authContext), verificationStrategy:'Verify both ranges and comparison availability.' },
-    { id:'analytics.orderSummary', name:'Order summary', description:'Retrieve order totals and status distribution.', module:'analytics', requiredPermissions:['orders:read'], parameterSchema:schemas.range, outputContract:{ orderSummary:'object' }, executionTarget:'backend', capability:'orders_summarized', requires:['validated_date_range'], provides:['order_summary'], preconditions:['orders:read permission'], estimatedCost:3, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>getDashboardOverview(parameters,authContext), verificationStrategy:'Verify range and status counts.' },
-    { id:'analytics.inventorySummary', name:'Inventory summary', description:'Retrieve current active-product stock health.', module:'analytics', requiredPermissions:['inventory:read'], parameterSchema:z.object({}).strict(), outputContract:{ inventorySummary:'object' }, executionTarget:'backend', capability:'inventory_summarized', requires:['trusted_inventory_snapshot'], provides:['inventory_summary'], preconditions:['inventory:read permission'], estimatedCost:3, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>getDashboardOverview({range:'all_time'},authContext), verificationStrategy:'Verify active-product counts and stock classifications.' },
-    { id:'reports.generate', name:'Generate report', description:'Generate a bounded authorized report snapshot.', module:'reports', requiredPermissions:['reports:generate'], parameterSchema:z.object({ reportType:z.enum(['sales','failed_orders','inventory','low_stock','product_comparison']), format:z.enum(['pdf','csv']), range:range.optional(), productIds:z.array(objectId).min(2).max(5).optional() }).strict(), outputContract:{ report:'object' }, executionTarget:'backend', capability:'report_generated', requires:['validated_report_inputs','underlying_data_permissions'], provides:['generated_report'], preconditions:['reports:generate permission'], estimatedCost:4, mutatesState:true, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, handler:async (parameters, authContext)=>generateReport(parameters,authContext), verificationStrategy:'Verify stored report number, count and snapshot.' },
-    { id:'reports.get', name:'Get report', description:'Retrieve an authorized stored report.', module:'reports', requiredPermissions:['reports:read_own'], parameterSchema:z.object({ reportId:objectId }).strict(), outputContract:{ report:'object' }, executionTarget:'backend', capability:'report_retrieved', requires:['authorized_report'], provides:['report_result'], preconditions:['own or cross-user report permission'], estimatedCost:2, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:true,maxAttempts:2}, handler:async (parameters, authContext)=>getReportById(parameters.reportId,authContext), verificationStrategy:'Verify ownership and current permissions.' },
+  backend('inventory.list', 'Retrieve inventory', inventory, productListQuerySchema,
+    z.looseObject({ products: z.array(product), pagination: page, filters: z.record(z.string(), z.unknown()) }), listProducts,
+    { fact: 'inventory_results' })
+  backend('inventory.get', 'Retrieve product details', inventory, itemLookup('productId', 'sku'), product,
+    (p, auth) => p.productId ? getProductById(p.productId, auth) : getProductBySku(p.sku, auth),
+    { fact: 'product_details', referenceFields: versionFields })
+  backend('inventory.lowStock', 'Find restocking inventory', inventory,
+    z.strictObject({ category: z.string().trim().max(80).optional(), stockStatus: z.enum(['low_stock', 'out_of_stock', 'reorder_needed']).default('reorder_needed') }),
+    z.array(product), getLowStockProducts, { fact: 'restocking_products' })
+  backend('inventory.compare', 'Compare selected products', compare, productCompareSchema, comparison,
+    (p, auth) => compareProducts(p.productIds, auth), { fact: 'product_comparison' })
+  backend('inventory.updateStock', 'Update product stock', ['inventory:update'], productStockSchema.safeExtend({ productId: objectId }),
+    z.looseObject({ previousStock: number, updatedStock: number, updatedRecordVersion: number, product }),
+    ({ productId, ...p }, auth) => updateProductStock(productId, p, auth), {
+      fact: 'updated_product', requires: ['product_details'], estimatedCost: 5, requiresConfirmation: true,
+      referenceFields: { productId: sampleId, updatedStock: 0, recordVersion: 0 },
+      plan: mutationPlan('product_details', 'productId', 'sku', { reason: 'Intent-driven inventory update' }),
+      verify: (p, auth) => getProductById(p.productId, auth),
+    })
+
+  backend('analytics.salesSummary', 'Calculate sales summary', salesPermissions, rangeSchema, sales, async (p, auth) => {
+    const { range, comparisonRange } = buildDateRange(p, auth.workflowReferenceTime)
+    return { ...await getSalesSummary(range, comparisonRange, auth), range }
+  }, { fact: 'sales_summary', estimatedCost: 3 })
+  backend('analytics.compareSales', 'Compare sales periods', salesPermissions,
+    z.strictObject({ currentRange: range.exclude(['custom']), previousRange: range.exclude(['custom']).default('last_month') }),
+    z.looseObject({ current: sales, previous: sales }),
+    async (p, auth) => {
+      const periods = [p.currentRange, p.previousRange].map((key) => buildDateRange({ range: key }, auth.workflowReferenceTime).range)
+      const values = await Promise.all(periods.map(async (range) => ({ ...await getSalesSummary(range, null, auth), range })))
+      return { current: values[0], previous: values[1] }
+    }, { fact: 'sales_comparison', estimatedCost: 3 })
+  backend('analytics.orderSummary', 'Summarize orders', orders, rangeSchema, z.looseObject({ total: number, statuses: z.record(z.string(), number) }),
+    (p, auth) => { const { range, comparisonRange } = buildDateRange(p, auth.workflowReferenceTime); return getOrderSummary(range, comparisonRange, auth) },
+    { fact: 'order_summary', estimatedCost: 3 })
+  backend('analytics.inventorySummary', 'Summarize inventory', inventory, z.strictObject({}), z.looseObject({ activeProductCount: number, healthyStockCount: number, lowStockCount: number, outOfStockCount: number }),
+    (_p, auth) => getInventorySummary(auth), { fact: 'inventory_summary', estimatedCost: 3 })
+
+  backend('reports.generate', 'Generate authorized report', ['reports:generate', ...reportRead],
+    reportGenerateSchema.safeExtend({ analysis: failure.optional() }), report,
+    ({ analysis, ...p }, auth) => generateReport(p, auth, auth.workflowReferenceTime, analysis), {
+      fact: 'generated_report', requires: ['failure_analysis when generating a failed-orders report'],
+      estimatedCost: 4, mutatesState: true, referenceFields: { id: sampleId },
+      plan: ({ parameters: { reportType, format, ...filters } }) => {
+        const base = { reportType, format, filters }
+        return reportType === 'failed_orders' ? {
+          requires: [{ type: 'failure_analysis', parameters: rangeParameters(filters) }],
+          parameters: ([source]) => ({ ...base, analysis: outputReference(source, 'analysis') }),
+        } : { parameters: base }
+      },
+      verify: (_p, auth, result) => getReportById(result.id, auth, { ownerOnly: true }),
+    })
+  backend('reports.get', 'Retrieve authorized report', reportRead, z.strictObject({ reportId: objectId }), report,
+    (p, auth) => getReportById(p.reportId, auth), { fact: 'report_result', referenceFields: { id: sampleId } })
+
+  const routes = [
+    ['/dashboard', 'Dashboard', ['dashboard:read']], ['/orders', 'Orders', orders],
+    ['/inventory', 'Inventory', inventory], ['/reports', 'Reports', reportRead],
+    ['/workflows', 'Workflows', ['workflows:read_own']],
+    ['/profile', 'Profile', ['dashboard:read']],
   ]
-
-  const uiDefinitions = [
-    ['/dashboard','ui.navigateDashboard','Navigate dashboard','Navigate to the dashboard','dashboard'], ['/orders','ui.navigateOrders','Navigate orders','Navigate to orders','orders'], ['/inventory','ui.navigateInventory','Navigate inventory','Navigate to inventory','inventory'], ['/reports','ui.navigateReports','Navigate reports','Navigate to reports','reports'], ['/workflows','ui.navigateWorkflows','Navigate workflows','Navigate to the future workflow view','workflows'], ['/action-history','ui.navigateActionHistory','Navigate action history','Navigate to the future action-history view','audit'], ['/profile','ui.navigateProfile','Navigate profile','Navigate to profile','profile'],
-  ]
-  for (const [route,id,name,description,permissionModule] of uiDefinitions) {
-    definitions.push({ id, name, description, module:'ui', requiredPermissions:[permissionModule === 'dashboard' ? 'dashboard:read' : permissionModule === 'orders' ? 'orders:read' : permissionModule === 'inventory' ? 'inventory:read' : permissionModule === 'reports' ? 'reports:read_own' : permissionModule === 'workflows' ? 'workflows:read_own' : permissionModule === 'audit' ? 'audit:read_own' : 'dashboard:read'], parameterSchema:z.object({ route:z.literal(route), filters:z.record(z.string(),z.string().max(120)).optional() }).strict(), outputContract:{ frontendCommand:'object' }, executionTarget:'frontend', capability:'workspace_navigated', requires:['validated_route'], provides:['navigation_command'], preconditions:['implemented route and route permission'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'navigate', route }, verificationStrategy:'Verify route and sanitized filters in the frontend.' })
+  for (const [route, name, permissions] of routes) {
+    frontend(`ui.navigate${name}`, `Open ${route.slice(1)} workspace`, permissions,
+      z.strictObject({ route: z.literal(route), filters: filterSchema.optional() }).refine(validFilters),
+      'navigate', 'navigation_command', (outcome) => outcome.parameters.route === route ? defaultPlan(outcome) : null, route)
   }
-
-  definitions.push(
-    { id:'ui.applyFilters', name:'Apply UI filters', description:'Prepare a safe route-filter update.', module:'ui', requiredPermissions:['dashboard:read'], parameterSchema:z.object({ route:z.enum(['/dashboard','/orders','/inventory','/reports']), filters:z.record(z.string(),z.string().max(120)) }).strict(), outputContract:{ frontendCommand:'object' }, executionTarget:'frontend', capability:'filters_applied', requires:['validated_route_filters'], provides:['filter_command'], preconditions:['route exists'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'applyFilters' }, verificationStrategy:'Verify URL parameters after frontend navigation.' },
-    { id:'ui.openOrderDetails', name:'Open order details', description:'Prepare an order-details drawer command.', module:'ui', requiredPermissions:['orders:read'], parameterSchema:z.object({ orderId:objectId }).strict(), outputContract:{ frontendCommand:'object' }, executionTarget:'frontend', capability:'order_details_opened', requires:['resolved_order'], provides:['order_detail_command'], preconditions:['orders:read permission'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'openOrderDetails' }, verificationStrategy:'Verify selected order state.' },
-    { id:'ui.openProductDetails', name:'Open product details', description:'Prepare a product-details drawer command.', module:'ui', requiredPermissions:['inventory:read'], parameterSchema:z.object({ productId:objectId }).strict(), outputContract:{ frontendCommand:'object' }, executionTarget:'frontend', capability:'product_details_opened', requires:['resolved_product'], provides:['product_detail_command'], preconditions:['inventory:read permission'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'openProductDetails' }, verificationStrategy:'Verify selected product state.' },
-    { id:'ui.showComparison', name:'Show comparison', description:'Prepare a selected-product comparison view.', module:'ui', requiredPermissions:['inventory:read','inventory:compare'], parameterSchema:z.object({ productIds:z.array(objectId).min(2).max(5) }).strict(), outputContract:{ frontendCommand:'object' }, executionTarget:'frontend', capability:'comparison_shown', requires:['resolved_product_ids'], provides:['comparison_command'], preconditions:['inventory read and compare permissions'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'showComparison' }, verificationStrategy:'Verify exactly 2–5 selected products.' },
-    { id:'ui.openReport', name:'Open report', description:'Prepare an authorized report detail command.', module:'ui', requiredPermissions:['reports:read_own'], parameterSchema:z.object({ reportId:objectId }).strict(), outputContract:{ frontendCommand:'object' }, executionTarget:'frontend', capability:'report_opened', requires:['authorized_report'], provides:['report_detail_command'], preconditions:['own or cross-user report permission'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'openReport' }, verificationStrategy:'Verify report ownership and permissions.' },
-    { id:'ui.highlightSection', name:'Highlight workspace section', description:'Prepare a stable workspace-section highlight command.', module:'ui', requiredPermissions:['dashboard:read'], parameterSchema:z.object({ section:z.enum(['sales','orders','inventory','failures','reports']) }).strict(), outputContract:{ frontendCommand:'object' }, executionTarget:'frontend', capability:'section_highlighted', requires:['stable_section_identifier'], provides:['highlight_command'], preconditions:['dashboard route'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'highlightSection' }, verificationStrategy:'Verify section identifier exists.' },
-    { id:'ui.downloadReport', name:'Download report PDF', description:'Prepare an authorized frontend PDF download command.', module:'ui', requiredPermissions:['reports:download'], parameterSchema:z.object({ reportId:objectId }).strict(), outputContract:{ frontendCommand:'object', downloaded:'boolean' }, executionTarget:'frontend', capability:'report_download_requested', requires:['authorized_report'], provides:['report_download_requested'], preconditions:['reports:download or report read permission'], estimatedCost:1, mutatesState:false, requiresConfirmation:false, retryPolicy:{automaticRetry:false}, frontendCommand:{ command:'downloadReport' }, verificationStrategy:'Browser download is not claimed by this backend step.' },
-  )
-
-  for (const definition of definitions) register(definition)
+  frontend('ui.applyFilters', 'Apply workspace filters', [], z.strictObject({ route: z.enum(['/dashboard', '/orders', '/inventory']), filters: filterSchema }).refine(validFilters),
+    'applyFilters', 'filter_command', presentation(({ route, ...filters }) => ({ route, filters })))
+  frontend('ui.openOrderDetails', 'Open order details', orders, z.strictObject({ orderId: objectId, expectedVersion: number.optional(), expectedStatus: z.string().optional() }),
+    'openOrderDetails', 'order_detail_command', presentation(({ mutation }, source) => mutation ? ({
+      orderId: outputReference(source, 'orderId'), expectedVersion: outputReference(source, 'recordVersion'), expectedStatus: outputReference(source, 'status'),
+    }) : { orderId: outputReference(source, 'id') }))
+  frontend('ui.openProductDetails', 'Open product details', inventory, z.strictObject({ productId: objectId, expectedVersion: number.optional(), expectedStock: number.optional() }),
+    'openProductDetails', 'product_detail_command', presentation(({ mutation }, source) => mutation ? ({
+      productId: outputReference(source, 'productId'), expectedVersion: outputReference(source, 'recordVersion'), expectedStock: outputReference(source, 'updatedStock'),
+    }) : { productId: outputReference(source, 'id') }))
+  frontend('ui.showComparison', 'Show product comparison', compare, productCompareSchema,
+    'showComparison', 'comparison_command', presentation(({ productIds }) => ({ productIds })))
+  frontend('ui.openReport', 'Open report', reportRead, z.strictObject({ reportId: objectId }),
+    'openReport', 'report_detail_command', presentation((_, source) => ({ reportId: outputReference(source, 'id') })))
+  frontend('ui.highlightSection', 'Highlight dashboard section', ['dashboard:read'], z.strictObject({
+    section: z.enum(['sales', 'orders', 'inventory', 'failures', 'top-products', 'recent-orders']),
+    filters: filterSchema.optional(),
+  }).refine(({ filters }) => validFilters({ route: '/dashboard', filters })),
+  'highlightSection', 'highlight_command', defaultPlan)
+  frontend('ui.downloadReport', 'Download report', ['reports:download', ...reportRead], z.strictObject({ reportId: objectId }),
+    'downloadReport', 'report_download_requested', presentation((_, source) => ({ reportId: outputReference(source, 'id') })))
 }

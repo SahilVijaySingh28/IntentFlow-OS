@@ -1,34 +1,68 @@
-import { getAction, validateActionParameters } from './actionRegistry.js'
+import { getAction } from './actionRegistry.js'
 
-export function validateWorkflowPlan(plan) {
-  if (!Array.isArray(plan) || plan.length === 0) throw new Error('Workflow plan must contain at least one step')
-  if (plan.length > 100) throw new Error('Workflow plan exceeds the maximum step count')
-  const ids = new Set()
-  for (const step of plan) {
-    if (!/^step-[1-9][0-9]*$/.test(step.stepId)) throw new Error(`Invalid workflow step identifier: ${step.stepId}`)
-    if (ids.has(step.stepId)) throw new Error(`Duplicate workflow step identifier: ${step.stepId}`)
-    ids.add(step.stepId)
-    const action=getAction(step.actionId)
-    if (!action) throw new Error(`Unknown action identifier: ${step.actionId}`)
-    if (action.executionTarget !== step.executionTarget) throw new Error(`Invalid execution target for ${step.actionId}`)
-    if (step.dependsOn?.includes(step.stepId)) throw new Error(`Step ${step.stepId} cannot depend on itself`)
-    for (const dependency of step.dependsOn || []) if (!ids.has(dependency) && !plan.some((item)=>item.stepId===dependency)) throw new Error(`Unknown dependency: ${dependency}`)
-  }
-  for (const step of plan) {
-    for (const dependency of step.dependsOn || []) if (!plan.some((item)=>item.stepId===dependency)) throw new Error(`Unknown dependency: ${dependency}`)
-  }
-  const visiting=new Set(); const visited=new Set(); const map=new Map(plan.map((item)=>[item.stepId,item.dependsOn||[]]))
-  function visit(id){ if(visiting.has(id)) throw new Error('Workflow dependency cycle detected'); if(visited.has(id)) return; visiting.add(id); for(const dependency of map.get(id)||[]) visit(dependency); visiting.delete(id); visited.add(id) }
-  for(const step of plan) visit(step.stepId)
-  return { valid:true, orderedStepIds:topologicalIds(plan) }
+export function outputReference(step, field) {
+  return { fromStep: step.stepId, field }
 }
 
-function topologicalIds(plan){
-  const remaining=new Map(plan.map((step)=>[step.stepId,[...(step.dependsOn||[])]])); const ordered=[]
-  while(remaining.size){
-    const ready=[...remaining.entries()].filter(([,dependencies])=>dependencies.every((id)=>ordered.includes(id))).map(([id])=>id).sort()
-    if(!ready.length) throw new Error('Workflow dependency cycle detected')
-    for(const id of ready){ordered.push(id);remaining.delete(id)}
+function mapParameters(parameters, read) {
+  if (Array.isArray(parameters)) return parameters.map((item) => mapParameters(item, read))
+  if (!parameters || typeof parameters !== 'object') return parameters
+  if (Object.hasOwn(parameters, 'fromStep')) {
+    if (Object.keys(parameters).length !== 2 || typeof parameters.field !== 'string') throw new Error('Invalid output reference.')
+    return read(parameters.fromStep, parameters.field)
   }
-  return ordered
+  return Object.fromEntries(Object.entries(parameters).map(([key, value]) => [key, mapParameters(value, read)]))
+}
+
+export function validateStepParameters(step, stepsById) {
+  const action = getAction(step.actionId)
+  const parameters = mapParameters(step.parameters, (sourceId, field) => {
+    const source = stepsById.get(sourceId)
+    const fields = source && getAction(source.actionId).referenceFields
+    if (!step.dependsOn.includes(sourceId) || !fields || !Object.hasOwn(fields, field)) {
+      throw new Error(`Invalid output reference for ${step.actionId}.`)
+    }
+    return fields[field]
+  })
+  if (!action.parameterSchema.safeParse(parameters).success) throw new Error(`Invalid parameters for ${step.actionId}.`)
+}
+
+export function resolveStepParameters(step, facts) {
+  const params = mapParameters(step.parameters, (sourceId, field) => {
+    const fact = facts.get(sourceId)
+    if (!fact || !Object.hasOwn(fact, field)) throw new Error('Missing verified dependency output.')
+    return fact[field]
+  })
+  return getAction(step.actionId).parameterSchema.parse(params)
+}
+
+export function validateWorkflowPlan(plan) {
+  if (!Array.isArray(plan) || plan.length === 0 || plan.length > 100) throw new Error('Invalid workflow size.')
+  const steps = new Map()
+  for (const step of plan) {
+    if (!/^step-[1-9][0-9]*$/.test(step.stepId) || steps.has(step.stepId)) throw new Error('Invalid or duplicate workflow step ID.')
+    steps.set(step.stepId, step)
+    const action = getAction(step.actionId)
+    if (!action || action.executionTarget !== step.executionTarget || action.mutatesState !== step.mutatesState ||
+        action.estimatedCost !== step.estimatedCost ||
+        action.requiresConfirmation !== step.requiresConfirmation || !Array.isArray(step.dependsOn) ||
+        new Set(step.dependsOn).size !== step.dependsOn.length) throw new Error(`Invalid metadata for ${step.actionId}.`)
+  }
+
+  const visiting = new Set()
+  const visited = new Set()
+  const orderedStepIds = []
+  function visit(id) {
+    if (visiting.has(id)) throw new Error('Workflow dependency cycle detected.')
+    if (visited.has(id)) return
+    if (!steps.has(id)) throw new Error('Unknown workflow dependency.')
+    visiting.add(id)
+    for (const dependency of steps.get(id).dependsOn) visit(dependency)
+    visiting.delete(id)
+    visited.add(id)
+    orderedStepIds.push(id)
+  }
+  for (const id of steps.keys()) visit(id)
+  for (const step of plan) validateStepParameters(step, steps)
+  return { valid: true, orderedStepIds }
 }

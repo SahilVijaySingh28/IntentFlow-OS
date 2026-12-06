@@ -48,6 +48,7 @@ function serializeOrder(order, authContext) {
 }
 
 async function recordManualAudit(authContext, order, actionId, eventType, status, previousStatus, errorCode = null) {
+  if (authContext.source === 'intent') return
   try {
     await ActionLog.create({
       userId: new mongoose.Types.ObjectId(authContext.userId), actionId,
@@ -64,7 +65,7 @@ async function recordManualAudit(authContext, order, actionId, eventType, status
   }
 }
 
-export async function listOrders(filters, authContext) {
+export async function listOrders(filters, authContext, referenceTime) {
   requireOrderPermission(authContext, 'orders:read')
   const filter = {}
   if (filters.status) filter.status = filters.status
@@ -73,11 +74,11 @@ export async function listOrders(filters, authContext) {
   if (filters.failureCode) filter.failureCode = filters.failureCode
   if (filters.customerId) filter.customerId = new mongoose.Types.ObjectId(filters.customerId)
   if (filters.productId) filter['items.productId'] = new mongoose.Types.ObjectId(filters.productId)
-  if (filters.range && filters.range !== 'all_time') {
-    const { range } = buildDateRange(filters)
+  if (filters.range && (filters.range !== 'all_time' || referenceTime || filters.asOf)) {
+    const { range } = buildDateRange(filters, referenceTime)
     filter.orderDate = { $gte: new Date(range.start), $lt: new Date(range.end) }
   } else if (filters.startDate && filters.endDate) {
-    const { range } = buildDateRange(filters)
+    const { range } = buildDateRange(filters, referenceTime)
     filter.orderDate = { $gte: new Date(range.start), $lt: new Date(range.end) }
   }
   if (filters.minAmountPaise !== undefined || filters.maxAmountPaise !== undefined) {
@@ -128,6 +129,13 @@ export async function getOrderById(orderId, authContext) {
   requireOrderPermission(authContext, 'orders:read')
   if (!mongoose.Types.ObjectId.isValid(orderId)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid order identifier.')
   const order = await Order.findById(orderId).populate({ path: 'customerId', select: 'name email phone city state' }).lean()
+  if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'The requested order does not exist.')
+  return serializeOrder(order, authContext)
+}
+
+export async function getOrderByNumber(orderNumber, authContext) {
+  requireOrderPermission(authContext, 'orders:read')
+  const order = await Order.findOne({ orderNumber }).populate({ path: 'customerId', select: 'name email phone city state' }).lean()
   if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'The requested order does not exist.')
   return serializeOrder(order, authContext)
 }

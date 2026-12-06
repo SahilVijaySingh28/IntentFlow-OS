@@ -15,6 +15,7 @@ const GOAL_PERMISSIONS = {
   inspect_product:['inventory:read'], compare_products:['inventory:read','inventory:compare'], update_stock:['inventory:update'],
   analyze_sales:['analytics:read','orders:read'], compare_sales:['analytics:read','orders:read'],
   generate_report:['reports:generate'], navigate_workspace:['dashboard:read'],
+  open_report:['reports:read_own'], highlight_dashboard:['dashboard:read'],
 }
 
 export function semanticValidateIntent(intent, context, authContext) {

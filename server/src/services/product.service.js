@@ -126,6 +126,8 @@ export async function getLowStockProducts(filters = {}, authContext) {
   requireProductRead(authContext)
   const filter = { status: 'active', $expr: { $lte: ['$stock', '$reorderLevel'] } }
   if (filters.category) filter.category = filters.category
+  if (filters.stockStatus === 'low_stock') filter.stock = { $gt: 0 }
+  if (filters.stockStatus === 'out_of_stock') filter.stock = 0
   const products = await Product.find(filter).sort({ stock: 1, name: 1, sku: 1 }).limit(Number(filters.limit) || 20).lean()
   return products.map((product) => ({
     ...serializeProduct(product),
@@ -161,6 +163,7 @@ export async function compareProducts(productIds, authContext) {
 }
 
 async function recordStockAudit(authContext, product, input, previousStock, resultingStock, status, errorCode = null) {
+  if (authContext.source === 'intent') return
   try {
     await ActionLog.create({
       userId: new mongoose.Types.ObjectId(authContext.userId),

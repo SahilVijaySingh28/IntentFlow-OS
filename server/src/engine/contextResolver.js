@@ -10,6 +10,9 @@ export const contextSnapshotSchema = z.object({
   activeFilters: z.record(z.string(), z.union([z.string().max(120), z.number().finite(), z.boolean()])).refine((value) => Object.keys(value).length <= 20).default({}),
   activeProductId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
   activeOrderId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
+  activeReportId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
+  recentReportId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
+  comparisonProductIds: z.array(z.string().refine((value) => mongoose.Types.ObjectId.isValid(value))).max(5).default([]),
 }).strict()
 
 export function validateContextSnapshot(context = {}) {
@@ -22,16 +25,17 @@ export function resolveIntentContext(context, interpretedGoal) {
   const result = { ...parameters }
 
   if (parameters.reference === 'selected_products' || parameters.reference === 'these_products') {
-    if (snapshot.selectedProductIds.length < 2) {
+    const distinct = [...new Set(snapshot.selectedProductIds.map((id) => id.toLowerCase()))]
+    if (distinct.length < 2) {
       return { clarification: { question: 'Which products would you like to compare? Select between two and five products.', missingFields: ['productReference'] } }
     }
-    result.productIds = snapshot.selectedProductIds
+    result.productIds = distinct
   }
 
   if (parameters.reference === 'selected_product' || parameters.reference === 'this_product' || parameters.reference === 'current_product') {
     const candidates = []
     if (snapshot.activeProductId) candidates.push(snapshot.activeProductId)
-    if (snapshot.selectedProductIds.length === 1) candidates.push(snapshot.selectedProductIds[0])
+    else if (snapshot.selectedProductIds.length === 1) candidates.push(snapshot.selectedProductIds[0])
     const unique = [...new Set(candidates)]
     if (unique.length === 1) result.productId = unique[0]
     else if (snapshot.selectedProductIds.length > 1) {
@@ -45,7 +49,7 @@ export function resolveIntentContext(context, interpretedGoal) {
   if (parameters.reference === 'selected_order' || parameters.reference === 'this_order' || parameters.reference === 'current_order') {
     const candidates = []
     if (snapshot.activeOrderId) candidates.push(snapshot.activeOrderId)
-    if (snapshot.selectedOrderIds.length === 1) candidates.push(snapshot.selectedOrderIds[0])
+    else if (snapshot.selectedOrderIds.length === 1) candidates.push(snapshot.selectedOrderIds[0])
     const unique = [...new Set(candidates)]
     if (unique.length === 1) result.orderId = unique[0]
     else if (snapshot.selectedOrderIds.length > 1) {
@@ -53,6 +57,13 @@ export function resolveIntentContext(context, interpretedGoal) {
     } else {
       return { clarification: { question: 'Which order would you like to use? Select an order or provide an order number.', missingFields: ['orderReference'] } }
     }
+    delete result.reference
+  }
+
+  if (parameters.reference === 'active_report' || parameters.reference === 'recent_report') {
+    const id = parameters.reference === 'recent_report' ? snapshot.recentReportId : snapshot.activeReportId
+    if (!id) return { clarification: { question: 'Which report would you like to open?', missingFields: ['reportReference'] } }
+    result.reportId = id.toLowerCase()
     delete result.reference
   }
 

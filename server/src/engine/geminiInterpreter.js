@@ -1,14 +1,28 @@
 import { GoogleGenAI } from '@google/genai'
-import { interpretedIntentSchema } from './intentSchemas.js'
+import { goalSchemas, interpretedIntentSchema, SUPPORTED_GOAL_TYPES } from './intentSchemas.js'
 
-const responseSchema = {
+const goalParameterGuide = SUPPORTED_GOAL_TYPES.map((type) => {
+  const fields = Object.keys(goalSchemas[type].shape).filter((field) => field !== 'requiresConfirmation')
+  return `${type}: ${fields.join(', ')}`
+}).join('\n')
+
+const responseJsonSchema = {
   type:'object',
   properties:{
-    schemaVersion:{type:'integer',enum:[1]},
+    schemaVersion:{type:'integer',minimum:1,maximum:1},
     status:{type:'string',enum:['understood','needs_clarification','unsupported']},
-    goals:{type:'array',maxItems:8,items:{type:'object',properties:{type:{type:'string',enum:['inspect_orders','inspect_order','analyze_order_failures','update_order_status','cancel_order','inspect_inventory','inspect_product','compare_products','update_stock','analyze_sales','compare_sales','generate_report','navigate_workspace']},parameters:{type:'object',additionalProperties:true},outputPreference:{type:['string','null'],enum:['workspace','table','summary','drawer','panel','report',null]}},required:['type','parameters'],additionalProperties:false}},
+    goals:{
+      type:'array',maxItems:8,items:{
+        type:'object',
+        properties:{
+          type:{type:'string',enum:SUPPORTED_GOAL_TYPES},
+          parameters:{type:'object',additionalProperties:true},
+        },
+        required:['type','parameters'],additionalProperties:false,
+      },
+    },
     clarification:{type:['object','null'],properties:{question:{type:'string'},missingFields:{type:'array',items:{type:'string'},maxItems:12}},required:['question','missingFields'],additionalProperties:false},
-    message:{type:['string','null']},
+    message:{type:'string'},
   },
   required:['schemaVersion','status','goals','clarification'],
   additionalProperties:false,
@@ -22,18 +36,28 @@ export async function interpretWithGemini({ objective, context, authContext, con
   }
 
   const ai = new GoogleGenAI({ apiKey:config.geminiApiKey })
+  const contextSummary = {
+    currentPage: context.currentPage,
+    selectedProductCount: context.selectedProductIds?.length || 0,
+    selectedOrderCount: context.selectedOrderIds?.length || 0,
+    activeProduct: Boolean(context.activeProductId), activeOrder: Boolean(context.activeOrderId),
+    activeReport: Boolean(context.activeReportId), recentReport: Boolean(context.recentReportId),
+    range: context.activeFilters?.range,
+  }
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), config.geminiTimeoutMs)
   try {
     const response = await ai.models.generateContent({
       model:config.geminiModel,
-      contents:`Objective: ${objective}\nSanitized application context: ${JSON.stringify(context)}\nAuthenticated capabilities: ${JSON.stringify(authContext.permissions)}`,
+      contents:`Objective: ${objective}\nSanitized application context: ${JSON.stringify(contextSummary)}\nAuthenticated capabilities: ${JSON.stringify(authContext.permissions)}`,
       config:{
-        systemInstruction:`Interpret business application objectives for IntentFlow OS. Return only structured JSON. Use only supported goal types and validated parameter shapes. Never generate executable code, database queries, URLs, roles, permissions or claims that actions executed. Never invent database identifiers or quantities. Resolve selected_products, selected_order and this product only through symbolic references. Ask for clarification for missing or ambiguous values. Preserve compatible multiple goals and share date ranges consistently.`,
+        systemInstruction:`Interpret business application objectives for IntentFlow OS. Return only structured JSON. Never generate executable code, database queries, URLs, roles, permissions or claims that actions executed. Never invent database identifiers or quantities. Resolve selected_products, selected_order and this product only through symbolic references. Ask for clarification for missing or ambiguous values. Preserve compatible multiple goals and share date ranges consistently.
+Use only the parameter keys listed for each goal type. Omit optional keys that the request doesn't specify. Use this_month for month to date, last_month for the previous calendar month, and last_7_days for the last seven days.
+${goalParameterGuide}`,
         temperature:0,
         maxOutputTokens:config.geminiMaxOutputTokens,
         responseMimeType:'application/json',
-        responseSchema,
+        responseJsonSchema,
         abortSignal:controller.signal,
       },
     })
