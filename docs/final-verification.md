@@ -69,8 +69,8 @@ The published repository evidence comes from the authenticated local run. Fixtur
 
 | JavaScript entry | Before | After |
 | --- | ---: | ---: |
-| Initial chunk | 963.41 kB / 278.26 kB gzip | 408.8 kB / 131.7 kB gzip |
-| Largest generated chunk | 963.41 kB | Dashboard 486.11 kB / 135.08 kB gzip |
+| Initial chunk | 963.41 kB / 278.26 kB gzip | 408.77 kB / 131.71 kB gzip |
+| Largest generated chunk | 963.41 kB | Dashboard 486.19 kB / 135.09 kB gzip |
 | PDF engine | 399.26 kB lazy | 399.25 kB lazy |
 
 The initial chunk fell by about 58%. Lazy workspaces keep the authenticated shell, session state, and browser runner mounted while routes load. Inventory health now aggregates on MongoDB and returns totals plus a bounded attention list when requested. Order summaries supply the matching row count, saving a duplicate count query. Case-insensitive customer-name fallback can still scan matching customer names. Workflow and audit reads are paginated, audit plan lookup is batched per page, and report/workflow documents and retry/polling work are bounded. The release build reported no Vite chunk-size warning.
