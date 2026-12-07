@@ -4,6 +4,7 @@ const knownWriteRejections = new Set([
   'FORBIDDEN', 'VALIDATION_ERROR', 'PRODUCT_NOT_FOUND', 'ORDER_NOT_FOUND', 'PRODUCT_STATE_CONFLICT',
   'ORDER_STATE_CONFLICT', 'INVALID_STOCK_RESULT', 'PRODUCT_STOCK_UPDATE_NOT_ALLOWED', 'INVALID_ORDER_TRANSITION',
   'ORDER_CANCELLATION_NOT_ALLOWED', 'REPORT_SNAPSHOT_TOO_LARGE',
+  'CUSTOMER_NOT_FOUND', 'CUSTOMER_STATE_CONFLICT', 'CUSTOMER_DUPLICATE', 'CUSTOMER_STATUS_UNCHANGED',
 ])
 const browserRetryable = new Set(['UI_DATA_LOAD_FAILED', 'UI_NAVIGATION_FAILED', 'UI_WORKSPACE_NOT_READY'])
 
@@ -25,7 +26,7 @@ export function classifyExecutionError(error, { action, workflowId, stepId, phas
   if (['AUTHENTICATION_REQUIRED', 'FORBIDDEN', 'WORKFLOW_PERMISSION_DENIED', 'UI_PERMISSION_DENIED'].includes(code)) {
     return make('WORKFLOW_PERMISSION_DENIED', 'permission', safe ? error.message : 'This account cannot continue the workflow.')
   }
-  if (['CONFIRMATION_STATE_CHANGED', 'CONFIRMATION_EXPIRED', 'ORDER_STATE_CONFLICT', 'PRODUCT_STATE_CONFLICT'].includes(code)) {
+  if (['CONFIRMATION_STATE_CHANGED', 'CONFIRMATION_EXPIRED', 'ORDER_STATE_CONFLICT', 'PRODUCT_STATE_CONFLICT', 'CUSTOMER_STATE_CONFLICT'].includes(code)) {
     return make(code, 'concurrency_conflict', 'The saved preview is stale. Refresh the record and review a new confirmation.', 'refresh_confirmation')
   }
   if (interrupted) {

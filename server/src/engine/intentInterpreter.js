@@ -3,6 +3,7 @@ import { interpretWithGemini } from './geminiInterpreter.js'
 import { validateContextSnapshot } from './contextResolver.js'
 import { semanticValidateIntent } from './intentValidator.js'
 import { isRestrictedObjective } from './objectivePolicy.js'
+import { containsCustomerContact, customerWriteObjective, resolveNamedCustomers } from './customerIntent.js'
 
 function providerErrorCode(error) {
   if (error?.code === 'GEMINI_UNAVAILABLE') return 'GEMINI_UNAVAILABLE'
@@ -26,7 +27,7 @@ export async function interpretIntent(objective, context, authContext, config, r
 
   if (local.status === 'understood') {
     const durationMs = Number(process.hrtime.bigint() - started) / 1e6
-    const validated = semanticValidateIntent(local, snapshot, authContext)
+    const validated = await resolveNamedCustomers(semanticValidateIntent(local, snapshot, authContext), authContext)
     return { ...validated, source:'local', durationMs:Math.max(1, Math.round(durationMs)), warning:validated.permissionIssues.length ? 'Some goals require permissions you do not currently have.' : undefined }
   }
   if (local.status === 'needs_clarification' && !local.clarification.missingFields.includes('objective')) {
@@ -34,7 +35,9 @@ export async function interpretIntent(objective, context, authContext, config, r
   }
 
   const restricted = isRestrictedObjective(normalizedObjective)
-  if (!restricted && config.geminiEnabled && config.geminiApiKey) {
+  const privateCustomerObjective = containsCustomerContact(normalizedObjective) || customerWriteObjective(normalizedObjective) ||
+    (/\bcustomers?\b/i.test(normalizedObjective) && !/\b(?:this|selected|these|current) customers?\b/i.test(normalizedObjective))
+  if (!restricted && !privateCustomerObjective && config.geminiEnabled && config.geminiApiKey) {
     try {
       let gemini = await interpretWithGemini({ objective:normalizedObjective, context:snapshot, authContext, config })
       if (gemini.message === null) delete gemini.message
@@ -48,7 +51,7 @@ export async function interpretIntent(objective, context, authContext, config, r
           return next
         })
       }
-      const validated = semanticValidateIntent(gemini, snapshot, authContext)
+      const validated = await resolveNamedCustomers(semanticValidateIntent(gemini, snapshot, authContext), authContext)
       const durationMs = Number(process.hrtime.bigint() - started) / 1e6
       return { ...validated, source:'gemini', durationMs:Math.max(1, Math.round(durationMs)), warning:validated.permissionIssues.length ? 'Some goals require permissions you do not currently have.' : undefined }
     } catch (error) {

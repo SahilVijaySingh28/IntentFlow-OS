@@ -1,5 +1,6 @@
 import { interpretedIntentSchema, validateGoalParameters } from './intentSchemas.js'
 import { isRestrictedObjective, reportRequestClause } from './objectivePolicy.js'
+import { parseCustomerObjective } from './customerIntent.js'
 
 function normalize(value) {
   return value.trim().replace(/\s+/g, ' ')
@@ -62,7 +63,7 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     return interpretedIntentSchema.parse({ schemaVersion:1, status:'unsupported', goals:[], message:'This instruction is outside supported application capabilities.' })
   }
 
-  const separator = /\s*(?:,\s*)?(?:and\s+)?\b(then|before|after)\s+(?=(?:show|find|list|inspect|analyze|generate|open|compare|increase|decrease|set|cancel|update|mark|change|display)\b)/i
+  const separator = /\s*(?:,\s*)?(?:and\s+)?\b(then|before|after)\s+(?=(?:show|find|list|inspect|analyze|generate|open|compare|increase|decrease|set|cancel|update|mark|change|display|activate|deactivate|create|edit)\b)/i
   const sequence = text.split(separator)
   if (sequence.length > 1) {
     if (sequence.length !== 3) return interpretedIntentSchema.parse({
@@ -72,11 +73,11 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     const left = parseLocalIntent(first, context, referenceTime)
     let right = parseLocalIntent(second, context, referenceTime)
     if (right.clarification?.missingFields.includes('reportType')) {
-      const analysis = left.goals.find((item) => ['analyze_order_failures', 'analyze_sales'].includes(item.type))
+      const analysis = left.goals.find((item) => ['analyze_order_failures', 'analyze_sales', 'analyze_customer_activity'].includes(item.type))
       if (analysis) {
         const { outputPreference, failureCode, ...scope } = analysis.parameters
         right = interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [goal('generate_report', {
-          reportType: analysis.type === 'analyze_sales' ? 'sales' : 'failed_orders', format: /\bcsv\b/i.test(second) ? 'csv' : 'pdf',
+          reportType: { analyze_sales: 'sales', analyze_order_failures: 'failed_orders', analyze_customer_activity: 'customer_activity' }[analysis.type], format: /\bcsv\b/i.test(second) ? 'csv' : 'pdf',
           download: /\b(pdf|download|export)\b/i.test(second), ...scope,
         })] })
       }
@@ -97,6 +98,8 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     ? Object.fromEntries(Object.entries(context.activeFilters || {}).filter(([key, value]) => ['range','startDate','endDate'].includes(key) && typeof value === 'string'))
     : {}
   const range = { ...currentDate, ...extractRange(normalized, referenceTime) }
+  const customer = parseCustomerObjective(text, range, context)
+  if (customer) return interpretedIntentSchema.parse(customer)
   const section = [
     [/\bsales trend\b/, 'sales'], [/\border status\b/, 'orders'], [/\bfailure analysis\b/, 'failures'],
     [/\binventory health\b/, 'inventory'], [/\btop(?:-performing)? products\b/, 'top-products'], [/\brecent orders\b/, 'recent-orders'],

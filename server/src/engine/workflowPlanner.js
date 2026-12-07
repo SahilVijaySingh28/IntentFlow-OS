@@ -135,6 +135,14 @@ function presentationFor(outcome, root) {
     product_details: 'product_detail_command',
     updated_product: 'product_detail_command',
     product_comparison: 'comparison_command',
+    customer_results: 'filter_command',
+    customer_details: 'customer_detail_command',
+    created_customer: 'customer_detail_command',
+    updated_customer: 'customer_detail_command',
+    changed_customer_status: 'customer_detail_command',
+    customer_orders: 'customer_orders_command',
+    customer_activity: 'customer_activity_command',
+    customer_comparison: 'customer_comparison_command',
     generated_report: 'report_detail_command',
     report_result: 'report_detail_command',
   }
@@ -143,7 +151,8 @@ function presentationFor(outcome, root) {
   return {
     type,
     parameters: type === 'filter_command'
-      ? { route: outcome.type === 'inventory_results' ? '/inventory' : '/orders', ...outcome.parameters }
+      ? { route: { inventory_results: '/inventory', customer_results: '/customers' }[outcome.type] || '/orders',
+        ...Object.fromEntries(Object.entries(outcome.parameters).map(([key, value]) => [key, String(value)])) }
       : { ...outcome.parameters, mutation: root.requiresConfirmation },
     source: root.stepId,
     download: outcome.download,

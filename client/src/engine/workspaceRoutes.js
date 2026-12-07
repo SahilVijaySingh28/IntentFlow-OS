@@ -22,6 +22,12 @@ const routeFilters = {
     stockStatus: choice(['healthy','low_stock','out_of_stock','reorder_needed']),
     minPricePaise: whole, maxPricePaise: whole, sortBy: choice(['name','sku','pricePaise','stock','updatedAt']), sortOrder: choice(['asc','desc']),
   },
+  '/customers': {
+    search: text, city: (value) => text(value) && value.length <= 80, state: (value) => text(value) && value.length <= 80,
+    status: choice(['active', 'inactive']), customerSinceFrom: date, customerSinceTo: date, page,
+    limit: (value) => page(value) && Number(value) <= 100,
+    sortBy: choice(['name', 'customerCode', 'customerSince', 'createdAt']), sortOrder: choice(['asc', 'desc']),
+  },
   '/reports': {},
   '/workflows': {},
   '/profile': {},
@@ -33,6 +39,7 @@ export function validateFilters(route, filters) {
   if (!Object.entries(filters).every(([name, value]) => Object.hasOwn(rules, name) && typeof value === 'string' && rules[name](value))) return false
   if (filters.range === 'custom') return Boolean(filters.startDate && filters.endDate && filters.startDate <= filters.endDate)
   if (filters.startDate || filters.endDate || (filters.asOf && !filters.range)) return false
+  if (filters.customerSinceFrom && filters.customerSinceTo && filters.customerSinceFrom > filters.customerSinceTo) return false
   return !(filters.minPricePaise && filters.maxPricePaise && Number(filters.minPricePaise) > Number(filters.maxPricePaise))
 }
 
@@ -56,4 +63,19 @@ export const sections = {
 export function comparisonIds(value) {
   const ids = typeof value === 'string' ? value.split(',') : value
   return Array.isArray(ids) && ids.length >= 2 && ids.length <= 5 && ids.every(isRecordId) && new Set(ids).size === ids.length ? ids : null
+}
+
+export function validateCustomerPeriod(filters = {}, withOrders = false) {
+  const rules = withOrders ? { ...dateFilters, status: choice(orderStatuses), paymentStatus: choice(['pending', 'paid', 'failed', 'refunded']) } : dateFilters
+  if (!filters || typeof filters !== 'object' || Array.isArray(filters) ||
+      !Object.entries(filters).every(([key, value]) => typeof value === 'string' && Object.hasOwn(rules, key) && rules[key](value))) return false
+  if (filters.range === 'custom') return Boolean(filters.startDate && filters.endDate && filters.startDate <= filters.endDate)
+  return !filters.startDate && !filters.endDate
+}
+
+export function customerPeriodFromSearch(search) {
+  const params = new URLSearchParams(search)
+  const keys = Object.keys(dateFilters)
+  const period = Object.fromEntries(keys.filter((key) => params.has(key)).map((key) => [key, params.get(key)]))
+  return validateCustomerPeriod(period) ? period : {}
 }

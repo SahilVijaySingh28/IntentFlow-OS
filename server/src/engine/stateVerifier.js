@@ -1,6 +1,6 @@
 import { getAction } from './actionRegistry.js'
 import { stableSerialize } from './factStore.js'
-import { buildDateRange } from '../utils/dateRange.js'
+import { buildDateRange, businessDateLabel } from '../utils/dateRange.js'
 
 const same = (first, second) => stableSerialize(first) === stableSerialize(second)
 
@@ -29,6 +29,81 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
   let stored
 
   switch (action.verificationKey) {
+    case 'customers.list': {
+      const { page, limit, totalRecords, totalPages } = value.pagination
+      requireMatch(page === parameters.page && limit === parameters.limit && totalPages === Math.ceil(totalRecords / limit) &&
+        value.customers.length <= limit && value.summary.totalMatchingCustomers === totalRecords &&
+        totalRecords === value.summary.activeCustomers + value.summary.inactiveCustomers)
+      for (const item of value.customers) {
+        if (parameters.status) requireMatch(parameters.status === item.status)
+        if (parameters.search) requireMatch([item.name, item.customerCode, item.city, item.state].some((field) =>
+          field.toLowerCase().includes(parameters.search.toLowerCase())))
+        const since = businessDateLabel(item.customerSince)
+        if (parameters.customerSinceFrom) requireMatch(since >= parameters.customerSinceFrom)
+        if (parameters.customerSinceTo) requireMatch(since <= parameters.customerSinceTo)
+        for (const field of ['city', 'state']) {
+          if (parameters[field]) requireMatch(parameters[field].toLowerCase() === item[field].toLowerCase())
+        }
+      }
+      summary = value.summary
+      stored = { pagination: value.pagination, customers: value.customers.slice(0, 20), summary }
+      break
+    }
+    case 'customers.get':
+      requireMatch(parameters.customerId ? parameters.customerId === value.id : parameters.customerCode === value.customerCode)
+      summary = value
+      break
+    case 'customers.getOrders': {
+      verifyPage(value, value.orders, parameters)
+      const window = parameters.range ? buildDateRange(parameters, auth.workflowReferenceTime).range : null
+      requireMatch(parameters.customerId === value.customer.id && value.orders.every((item) =>
+        item.customer?.id === value.customer.id && (!parameters.status || item.status === parameters.status) &&
+        (!parameters.paymentStatus || item.paymentStatus === parameters.paymentStatus) &&
+        (!window || (new Date(item.orderDate) >= new Date(window.start) && new Date(item.orderDate) < new Date(window.end)))))
+      summary = { id: value.customer.id, totalMatchingOrders: value.pagination.totalRecords }
+      stored = { ...summary, customer: value.customer, pagination: value.pagination,
+        orders: value.orders.slice(0, 20).map(({ id, orderNumber, orderDate, status, paymentStatus, totalAmountPaise }) =>
+          ({ id, orderNumber, orderDate, status, paymentStatus, totalAmountPaise })) }
+      break
+    }
+    case 'customers.analyzeActivity': {
+      const { customerId, ...period } = parameters
+      requireMatch(value.customer.id === customerId &&
+        same(value.range, buildDateRange({ range: 'all_time', ...period }, auth.workflowReferenceTime).range) &&
+        Object.values(value.statusDistribution).reduce((sum, count) => sum + count, 0) === value.totalOrders &&
+        value.deliveredOrders === value.statusDistribution.delivered && value.failedOrders === value.statusDistribution.failed &&
+        value.cancelledOrders === value.statusDistribution.cancelled &&
+        value.averageRealizedOrderValuePaise === (value.realizedOrders ? Math.round(value.realizedSalesPaise / value.realizedOrders) : null))
+      summary = { id: value.customer.id, totalOrders: value.totalOrders, realizedSalesPaise: value.realizedSalesPaise }
+      stored = { activity: value, id: value.customer.id }
+      break
+    }
+    case 'customers.compare': {
+      const { customerIds, ...period } = parameters
+      requireMatch(same(value.customerIds, customerIds) && same(value.customers.map((row) => row.customer.id), customerIds) &&
+        same(value.range, buildDateRange({ range: 'all_time', ...period }, auth.workflowReferenceTime).range))
+      for (const field of ['totalOrders', 'deliveredOrders', 'failedOrders', 'realizedSalesPaise', 'averageRealizedOrderValuePaise']) {
+        const leader = Math.max(...value.customers.map((row) => row[field]).filter((item) => item !== null))
+        requireMatch(same(value.leaders[field], value.customers.filter((row) => row[field] === leader).map((row) => row.customer.id)))
+      }
+      summary = { recordCount: value.customerIds.length }
+      stored = value
+      break
+    }
+    case 'customers.create':
+    case 'customers.update':
+    case 'customers.updateStatus': {
+      const creating = actionId === 'customers.create'
+      const expectedVersion = creating ? 0 : parameters.expectedVersion + 1
+      const changedFields = ['name', 'email', 'phone', 'city', 'state', 'country', 'status'].filter((field) => Object.hasOwn(parameters, field))
+      requireMatch(readBack?.id === value.id && readBack.expectedVersion === expectedVersion && value.expectedVersion === expectedVersion &&
+        (creating ? value.status === 'active' && readBack.customerCode === parameters.customerCode : value.id === parameters.customerId))
+      requireMatch(changedFields.every((field) => (readBack[field] ?? null) === parameters[field]))
+      summary = { id: value.id, customerId: value.id, customerCode: value.customerCode, expectedVersion, recordVersion: expectedVersion,
+        status: value.status, updatedStatus: value.status, changedFields,
+        ...(preview.before?.status ? { previousStatus: preview.before.status } : {}) }
+      break
+    }
     case 'orders.list': {
       verifyPage(value, value.orders, parameters)
       requireMatch(value.pagination.totalRecords === value.summary.totalMatchingOrders &&
@@ -108,7 +183,12 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
         readBack.status === 'completed' && readBack.recordCount === value.recordCount && same(readBack.filters, parameters.filters) &&
         same(readBack.summary, value.summary))
       if (parameters.analysis) requireMatch(readBack.recordCount === parameters.analysis.totalFailed)
-      if (['failed_orders', 'sales'].includes(parameters.reportType)) {
+      if (parameters.reportType === 'customer_activity') {
+        requireMatch(readBack.summary.customer.id === parameters.filters.customerId &&
+          readBack.recordCount === parameters.customerActivity?.totalOrders &&
+          readBack.summary.realizedSalesPaise === parameters.customerActivity?.realizedSalesPaise)
+      }
+      if (['failed_orders', 'sales', 'customer_activity'].includes(parameters.reportType)) {
         requireMatch(same(buildDateRange(parameters.filters, auth.workflowReferenceTime).range, readBack.summary.range))
       }
       summary = { id: value.id, reportId: value.id, reportNumber: value.reportNumber, recordCount: value.recordCount,

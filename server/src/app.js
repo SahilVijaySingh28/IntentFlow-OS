@@ -9,6 +9,7 @@ import authRoutes from './routes/auth.routes.js'
 import dashboardRoutes from './routes/dashboard.routes.js'
 import orderRoutes from './routes/order.routes.js'
 import productRoutes from './routes/product.routes.js'
+import customerRoutes from './routes/customer.routes.js'
 import reportRoutes from './routes/report.routes.js'
 import intentRoutes from './routes/intent.routes.js'
 import auditRoutes from './routes/audit.routes.js'
@@ -37,7 +38,12 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 
 if (config.nodeEnv !== 'test') {
   morgan.token('route-template', (request) => request.route ? `${request.baseUrl}${request.route.path}` : '-')
-  app.use(morgan(config.nodeEnv === 'production' ? ':method :route-template :status :response-time ms' : 'dev'))
+  const safeFormat = ':method :route-template :status :response-time ms'
+  const customerRequest = (request) => /^\/api\/customers(?:\/|\?|$)/i.test(request.originalUrl)
+  app.use(morgan(safeFormat, { skip: (request) => config.nodeEnv !== 'production' && !customerRequest(request) }))
+  if (config.nodeEnv !== 'production') {
+    app.use(morgan('dev', { skip: customerRequest }))
+  }
 }
 
 app.use(rateLimit({
@@ -69,6 +75,7 @@ app.use('/api/auth', authRoutes)
 app.use('/api/dashboard', dashboardRoutes)
 app.use('/api/orders', orderRoutes)
 app.use('/api/products', productRoutes)
+app.use('/api/customers', customerRoutes)
 app.use('/api/reports', reportRoutes)
 app.use('/api/intents', intentRoutes)
 app.use('/api/workflows', workflowRoutes)

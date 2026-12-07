@@ -4,10 +4,19 @@ import { stableSerialize } from './factStore.js'
 import { getProductById } from '../services/product.service.js'
 import { getOrderById } from '../services/order.service.js'
 import { canTransition } from '../utils/orderTransitions.js'
+import { previewCustomerMutation } from '../services/customer.service.js'
 
 const stale = () => new AppError(409, 'CONFIRMATION_STATE_CHANGED', 'The target changed. Refresh the confirmation for a current preview.')
 
 export async function previewMutation(actionId, parameters, auth) {
+  if (actionId.startsWith('customers.')) {
+    try {
+      return await previewCustomerMutation(actionId, parameters, auth)
+    } catch (error) {
+      if (error.code === 'CUSTOMER_STATE_CONFLICT') throw stale()
+      throw error
+    }
+  }
   if (actionId === 'inventory.updateStock') {
     const product = await getProductById(parameters.productId, auth)
     if (product.expectedVersion !== parameters.expectedVersion) throw stale()

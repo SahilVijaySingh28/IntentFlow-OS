@@ -1,5 +1,9 @@
 import AppError from '../utils/AppError.js'
 import { canAccessResource } from './resourcePolicy.js'
+import { customerActivityRead } from './customer.policy.js'
+import { hasAllPermissions } from '../constants/permissions.js'
+
+export const canReadCustomerActivityReport = (auth) => hasAllPermissions(auth, customerActivityRead)
 
 export function requireReportPermission(authContext, permission) {
   if (!authContext?.permissions?.includes(permission)) {
@@ -18,7 +22,8 @@ export function requireReportDownload(authContext) {
 }
 
 export function canRetrieveReport(authContext, report) {
-  return canAccessResource(authContext, report.userId, 'reports:read_own', 'reports:read_all')
+  return (report.reportType !== 'customer_activity' || canReadCustomerActivityReport(authContext)) &&
+    canAccessResource(authContext, report.userId, 'reports:read_own', 'reports:read_all')
 }
 
 export function requireReportAccess(authContext, report) {

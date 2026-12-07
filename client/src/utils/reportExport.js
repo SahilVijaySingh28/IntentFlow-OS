@@ -32,6 +32,22 @@ export async function downloadReportPdf(report, signal) {
     rows.push(['Out of stock', String(summary.outOfStockCount || 0)])
   } else if (report.reportType === 'product_comparison') {
     for (const product of summary.products || []) rows.push([product.name, `${product.sku} | INR ${(product.pricePaise / 100).toLocaleString('en-IN')} | Stock ${product.stock} | ${product.stockClassification}`])
+  } else if (report.reportType === 'customer_activity') {
+    const money = (amount) => amount == null ? 'Unavailable' : 'INR ' + (amount / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })
+    const day = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: summary.range?.timezone || 'Asia/Kolkata' })
+    const period = summary.range?.preset === 'all_time' ? 'All time' :
+      [summary.range?.label, summary.range?.start && day.format(new Date(summary.range.start)),
+        summary.range?.end && day.format(new Date(Date.parse(summary.range.end) - 1))].filter(Boolean).join(' · ')
+    rows.push(
+      ['Customer', [summary.customer?.name, summary.customer?.customerCode].filter(Boolean).join(' · ')],
+      ['Period', period],
+      ['Order attempts', String(summary.totalOrders ?? 0)], ['Delivered', String(summary.deliveredOrders ?? 0)],
+      ['Failed', String(summary.failedOrders ?? 0)], ['Cancelled', String(summary.cancelledOrders ?? 0)],
+      ['Attempted order value', money(summary.attemptedValuePaise)], ['Realized sales', money(summary.realizedSalesPaise)],
+      ['Average realized order value', money(summary.averageRealizedOrderValuePaise)],
+    )
+    for (const [status, count] of Object.entries(summary.statusDistribution || {})) rows.push(['Status · ' + status, String(count)])
+    for (const product of summary.topProducts || []) rows.push(['Purchased · ' + product.name, product.quantity + ' units'])
   }
 
   autoTable(document, {

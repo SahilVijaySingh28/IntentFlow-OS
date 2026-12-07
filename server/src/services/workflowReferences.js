@@ -13,7 +13,9 @@ export async function resolveWorkflowReference(objective, context, auth) {
   const repeat = /^show (?:me )?the same orders for last month[.!]?$/i.test(objective)
   const report = /^(?:generate|create|make) (?:a )?(?:pdf )?report for these results[.!]?$/i.test(objective)
   const open = /^(?:show|open) (?:the )?report (?:we|i) just generated[.!]?$/i.test(objective)
-  if (!repeat && !report && !open) return null
+  const sameCustomer = /^(?:open|show) (?:me )?(?:the )?same customer[.!]?$/i.test(objective)
+  const customerPeriod = /^show (?:me )?(?:the )?same customer(?:'|’)s (?:failed )?orders for last month[.!]?$/i.test(objective)
+  if (!repeat && !report && !open && !sameCustomer && !customerPeriod) return null
 
   const previous = context.previousWorkflowId && await Workflow.findOne({
     _id: context.previousWorkflowId, userId: auth.userId, updatedAt: { $gte: new Date(Date.now() - 60 * 60_000) },
@@ -28,7 +30,22 @@ export async function resolveWorkflowReference(objective, context, auth) {
   }
   let goal
   let scopeReference
-  if (open) {
+  const previousActivity = report && requireOne('customers.analyzeActivity')
+  if (sameCustomer || customerPeriod || previousActivity) {
+    const step = previousActivity || (customerPeriod ? requireOne('customers.getOrders') : requireOne('customers.get'))
+    const stored = step && previous.stepResults[step.stepId].result
+    const customerId = stored?.id
+    if (!customerId) return clarify('Run the corresponding workflow with one customer first.', 'previousWorkflow')
+    if (previousActivity) {
+      const { range, startDate, endDate } = step.parameters
+      scopeReference = previous.referenceTime
+      goal = { type: 'generate_report', parameters: { reportType: 'customer_activity', format: 'pdf', customerId,
+        range, startDate, endDate, download: /\bpdf\b/i.test(objective) } }
+    } else if (customerPeriod) {
+      goal = { type: 'inspect_customer_orders', parameters: { customerId, range: 'last_month',
+        ...(/\bfailed\b/i.test(objective) || step.parameters.status === 'failed' ? { status: 'failed' } : {}) } }
+    } else goal = { type: 'inspect_customer', parameters: { customerId } }
+  } else if (open) {
     const step = requireOne('reports.generate')
     const reportId = step && previous.stepResults[step.stepId].result?.reportId
     if (!reportId) return clarify('Which generated report would you like to open?', 'reportReference')

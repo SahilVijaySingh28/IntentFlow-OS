@@ -14,6 +14,14 @@ const outcomes = {
   open_report: 'report_result',
   highlight_dashboard: 'highlight_command',
   navigate_workspace: 'navigation_command',
+  inspect_customers: 'customer_results',
+  inspect_customer: 'customer_details',
+  inspect_customer_orders: 'customer_orders',
+  analyze_customer_activity: 'customer_activity',
+  compare_customers: 'customer_comparison',
+  create_customer: 'created_customer',
+  update_customer: 'updated_customer',
+  update_customer_status: 'changed_customer_status',
 }
 
 export function compactParameters(parameters) {

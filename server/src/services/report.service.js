@@ -6,7 +6,9 @@ import AppError from '../utils/AppError.js'
 import { buildDateRange } from '../utils/dateRange.js'
 import { getSalesSummary, getTopProducts, getFailureAnalysis } from './analytics.service.js'
 import { getInventoryHealth, getLowStockProducts, compareProducts } from './product.service.js'
-import { requireReportGenerate, requireReportPermission, requireReportAccess, canRetrieveReport } from '../policies/report.policy.js'
+import { requireReportGenerate, requireReportPermission, requireReportAccess, canReadCustomerActivityReport } from '../policies/report.policy.js'
+import { requireCustomerPermissions, customerActivityRead } from '../policies/customer.policy.js'
+import { getCustomerActivity } from './customer.service.js'
 
 function reportNumber() {
   return `IFR-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
@@ -16,7 +18,7 @@ function snapshotSize(summary) {
   return Buffer.byteLength(JSON.stringify(summary), 'utf8')
 }
 
-export async function generateReport(input, authContext, referenceTime = new Date(), verifiedFailure) {
+export async function generateReport(input, authContext, referenceTime = new Date(), verifiedFailure, verifiedCustomerActivity) {
   requireReportGenerate(authContext)
   const generatedAt = new Date()
   const filters = input.filters || {}
@@ -62,6 +64,22 @@ export async function generateReport(input, authContext, referenceTime = new Dat
       }
       recordCount = failure?.totalFailed || 0
     }
+  } else if (input.reportType === 'customer_activity') {
+    requireCustomerPermissions(authContext, customerActivityRead)
+    const { customerId, ...period } = filters
+    const { range } = buildDateRange(period, referenceTime)
+    const reuse = verifiedCustomerActivity?.customer.id === customerId &&
+      verifiedCustomerActivity.range.start === range.start && verifiedCustomerActivity.range.end === range.end
+    const activity = reuse ? verifiedCustomerActivity : await getCustomerActivity(customerId, period, authContext, referenceTime)
+    const { id, customerCode, name, status, customerSince } = activity.customer
+    summary = {
+      range, customer: { id, customerCode, name, status, customerSince },
+      ...Object.fromEntries(['totalOrders', 'deliveredOrders', 'cancelledOrders', 'failedOrders',
+        'attemptedValuePaise', 'realizedSalesPaise', 'realizedOrders', 'averageRealizedOrderValuePaise',
+        'firstOrderDate', 'lastOrderDate', 'topProducts', 'statusDistribution', 'segments'].map((field) => [field, activity[field]])),
+      syntheticData: true,
+    }
+    recordCount = activity.totalOrders
   } else if (input.reportType === 'inventory' || input.reportType === 'low_stock') {
     const health = await getInventoryHealth(authContext)
     const products = await getLowStockProducts({ category: filters.category, limit: 100 }, authContext)
@@ -93,7 +111,8 @@ export async function generateReport(input, authContext, referenceTime = new Dat
     reportNumber: reportNumber(),
     userId: new mongoose.Types.ObjectId(authContext.userId),
     workflowId: authContext.workflowId && mongoose.Types.ObjectId.isValid(authContext.workflowId) ? authContext.workflowId : undefined,
-    title: input.reportType === 'failed_orders' ? 'Failed Orders Report' : input.reportType === 'sales' ? 'Sales Report' : input.reportType === 'inventory' ? 'Inventory Report' : input.reportType === 'low_stock' ? 'Low Stock Report' : 'Product Comparison Report',
+    title: { failed_orders: 'Failed Orders Report', sales: 'Sales Report', inventory: 'Inventory Report', low_stock: 'Low Stock Report',
+      product_comparison: 'Product Comparison Report', customer_activity: 'Customer Activity Report' }[input.reportType],
     reportType: input.reportType,
     format: input.format,
     filters,
@@ -126,7 +145,10 @@ export async function listReports(filters, authContext) {
   requireReportPermission(authContext, 'reports:read_own')
   const query = {}
   if (!authContext.permissions.includes('reports:read_all')) query.userId = new mongoose.Types.ObjectId(authContext.userId)
-  if (filters.reportType) query.reportType = filters.reportType
+  if (!canReadCustomerActivityReport(authContext)) {
+    if (filters.reportType === 'customer_activity') throw new AppError(403, 'FORBIDDEN', 'The underlying customer activity permission is unavailable.')
+    query.reportType = filters.reportType || { $ne: 'customer_activity' }
+  } else if (filters.reportType) query.reportType = filters.reportType
   if (filters.status) query.status = filters.status
 
   const [reports, totalRecords] = await Promise.all([

@@ -1,10 +1,11 @@
-import { LayoutDashboard, ShoppingCart, Boxes, FileText, Workflow, History, UserRound } from 'lucide-react'
+import { LayoutDashboard, ShoppingCart, Boxes, FileText, Workflow, History, UserRound, UsersRound } from 'lucide-react'
 
 export const NAVIGATION = [
   { label: 'Overview', items: [{ label: 'Dashboard', path: '/dashboard', icon: LayoutDashboard, permission: 'dashboard:read' }] },
   { label: 'Business Operations', items: [
     { label: 'Orders', path: '/orders', icon: ShoppingCart, permission: 'orders:read' },
     { label: 'Inventory', path: '/inventory', icon: Boxes, permission: 'inventory:read' },
+    { label: 'Customers', path: '/customers', icon: UsersRound, permission: 'customers:read' },
     { label: 'Reports', path: '/reports', icon: FileText, anyOf: ['reports:read_own', 'reports:read_all', 'reports:generate'] },
   ] },
   { label: 'Intelligence', items: [

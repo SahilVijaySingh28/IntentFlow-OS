@@ -4,7 +4,7 @@
 
 Spectov Hackathon 2026 · Web Development · **SNH-WD-05 WebIntentOS**
 
-IntentFlow OS turns natural-language objectives into verified operations in an authenticated business workspace. The conventional Dashboard, Orders, Inventory, and Reports interfaces stay available alongside Ask IntentFlow.
+IntentFlow OS turns natural-language objectives into verified operations in an authenticated business workspace. Dashboard, Orders, Inventory, Customers, and Reports are available alongside Ask IntentFlow.
 
 **Deployment status** · Hosting configuration is prepared. The public app and API URLs are pending deployment. See the [deployment guide](docs/deployment.md) and [source repository](https://github.com/SahilVijaySingh28/IntentFlow-OS).
 
@@ -31,6 +31,7 @@ A task such as analyzing failed orders and exporting a report can require severa
 3. Enter `Analyze failed orders and generate a PDF report`. Open **View workflow details** to inspect the report steps, dependency graph, and history.
 4. In Inventory, select three products and enter `Compare these selected products`. Use **Preview plan** if you want to review before execution.
 5. For a sensitive demonstration on an approved disposable product, say `Increase the stock of this product by 50 units`. Review the exact change and approve it. For the read-only employee, the same operation is denied.
+6. In Customers, open a profile and say `Show this customer's failed orders` or `Analyze this customer's purchasing activity`. An authorized manager can select two to five profiles and say `Compare these selected customers`.
 
 [Full demo guide](docs/demo-guide.md) · [Live browser evidence](docs/final-verification.md#authenticated-chrome) · [Action inventory](docs/action-registry.md)
 
@@ -45,7 +46,8 @@ flowchart LR
   Intent --> Planner["Goals and dependency planner"]
   Planner --> Policy["Authorization and confirmation"]
   Policy --> Engine["Execution and verification"]
-  Engine --> DB[("MongoDB Atlas")]
+  Engine --> Services["Orders, inventory, customer analytics and reports"]
+  Services --> DB[("MongoDB Atlas")]
   Engine -->|Registered browser command| Browser
   Browser -->|State acknowledgment| API
   Engine --> History["Workflow history and audit events"]
@@ -79,11 +81,12 @@ Open [localhost:5173](http://localhost:5173). The local API listens on port 5000
 ## Verification and performance
 
 - The compound failed-order PDF benchmark used **5 manual interactions and 3 intent interactions**. The planner separately reduced **5 candidate actions to 4** by reusing failure analysis. The direct UI finished faster on all five single-run timings. [Benchmark method and results](docs/interaction-efficiency.md)
-- Lazy workspace routes reduced the initial JavaScript chunk from **963.41 kB to about 409 kB**. Dashboard charts and the PDF exporter load with their respective workflows. [Measured build and test commands](docs/final-verification.md)
-- The isolated integration suite uses a disposable loopback MongoDB database. Running `npm test` in each package verifies the default suite. [Full verification record](docs/final-verification.md)
+- The Step 15 initial JavaScript chunk is **415.67 kB**. The Customers workspace loads as a separate 25.44 kB chunk. Dashboard charts and the PDF exporter load on demand. [Step 15 verification](docs/step-15-verification.md)
+- The isolated integration suites use disposable loopback MongoDB databases for business writes. Running `npm test` in each package verifies the default suites. [Step 14 baseline](docs/final-verification.md)
+- Customer profiles, purchasing activity, comparison, role-aware changes and PDF reports use the same services as customer intent actions. [Customer management](docs/customer-management.md) · [Customer intent execution](docs/customer-intent-execution.md) · [Architecture gap audit](docs/project-gap-analysis.md)
 
 ## Security, limits, and future scope
 
 Access tokens are kept in sessionStorage and expire. Logout clears the active browser session. Sensitive writes use optimistic record versions and server-side confirmation. Recovery preserves verified results and treats possible commits as uncertain. The audit trail records bounded events and is append-oriented at the application level.
 
-Coverage is limited to registered application actions and supported wording. Gemini availability depends on configuration and quota. The demo uses shared synthetic data. Free hosting can have cold starts, and the current API executes workflows in process. PDF verification confirms that the browser initiated a download. Customer CRUD, payments, refunds, external fulfillment, and unrestricted execution are outside this release. Future work could add stronger token revocation, durable attempt receipts, and background execution. [Detailed limitations](docs/final-verification.md#known-limitations)
+Coverage is limited to registered application actions and supported wording. Gemini availability depends on configuration and quota. The demo uses shared synthetic data and the API currently executes workflows in process. Customer deactivation preserves historical orders. Payments, refunds, external fulfillment, and hosted validation remain outside this checkpoint. [Current limitations and next stages](docs/project-gap-analysis.md)

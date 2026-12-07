@@ -1,12 +1,15 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
+import { customerId } from '../validators/customer.validators.js'
 
-const supportedRoutes = ['/dashboard','/orders','/inventory','/reports','/workflows','/action-history','/profile']
+const supportedRoutes = ['/dashboard','/orders','/inventory','/customers','/reports','/workflows','/action-history','/profile']
 
 export const contextSnapshotSchema = z.object({
   currentPage: z.enum(supportedRoutes).optional().default('/dashboard'),
   selectedProductIds: z.array(z.string().refine((value) => mongoose.Types.ObjectId.isValid(value))).max(5).default([]),
   selectedOrderIds: z.array(z.string().refine((value) => mongoose.Types.ObjectId.isValid(value))).max(5).default([]),
+  selectedCustomerIds: z.array(customerId).max(5).default([]),
+  activeCustomerId: customerId.nullable().default(null),
   activeFilters: z.record(z.string(), z.union([z.string().max(120), z.number().finite(), z.boolean()])).refine((value) => Object.keys(value).length <= 20).default({}),
   activeProductId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
   activeOrderId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
@@ -24,6 +27,18 @@ export function resolveIntentContext(context, interpretedGoal) {
   const snapshot = validateContextSnapshot(context)
   const parameters = interpretedGoal.parameters || {}
   const result = { ...parameters }
+  const customerIds = [...new Set(snapshot.selectedCustomerIds)]
+  if (parameters.reference === 'selected_customers' && !result.customerIds) {
+    if (customerIds.length < 2) return { clarification: { question: 'Select two to five customers in the Customers workspace.', missingFields: ['selectedCustomers'] } }
+    result.customerIds = customerIds
+    delete result.reference
+  }
+  if (['this_customer', 'selected_customer'].includes(parameters.reference) && !result.customerId && !result.customerCode && !result.customerName) {
+    if (snapshot.activeCustomerId) result.customerId = snapshot.activeCustomerId
+    else if (customerIds.length === 1) result.customerId = customerIds[0]
+    if (!result.customerId) return { clarification: { question: 'Which customer should I use? Enter the customer code shown in Customers.', missingFields: ['customerReference'] } }
+    delete result.reference
+  }
 
   if (parameters.reference === 'selected_products' || parameters.reference === 'these_products') {
     const distinct = [...new Set(snapshot.selectedProductIds.map((id) => id.toLowerCase()))]

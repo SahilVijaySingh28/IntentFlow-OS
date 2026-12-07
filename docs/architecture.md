@@ -12,7 +12,9 @@ flowchart TB
   Registry["Trusted action registry"] --> Plan
   Plan --> Policy["Whole-plan permissions and execution mode"]
   Policy --> Execute["Versioned claim, confirmation, and executor"]
-  Execute --> Services["Orders, inventory, analytics and report services"]
+  Execute --> Services["Orders, inventory, customers, analytics and report services"]
+  React --> Customers["Customers workspace and scoped activity report"]
+  Customers --> Auth
   Services --> Mongo[("MongoDB Atlas")]
   Execute --> Verify["Backend state verifier"]
   Verify --> Mongo
@@ -25,6 +27,8 @@ flowchart TB
 ```
 
 React Router lazily loads workspace pages inside the authenticated shell. The shell owns one workflow runner. It waits for the destination page to report actual data readiness before the acknowledgment. MongoDB stores the workflow, verified outputs, browser commands, claim, and audit events. The browser stores its session token and a workflow reference. Audit data can be read through bounded, permission-filtered queries.
+
+Customer reads and writes share a policy and service layer across manual API operations and intent actions. Customer order history calls the existing order service. A scoped aggregation calculates activity, comparisons, and report metrics. Status changes use the customer's version and leave historical Orders and authentication Users intact. [Customer module](customer-management.md) · [Customer intent flow](customer-intent-execution.md)
 
 ## Execution
 

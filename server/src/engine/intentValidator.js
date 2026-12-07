@@ -1,5 +1,7 @@
 import { interpretedIntentSchema, validateGoalParameters } from './intentSchemas.js'
 import { resolveIntentContext } from './contextResolver.js'
+import { customerGoalPermissions, isCustomerWrite, requiresCustomerIdentity } from './customerIntent.js'
+import { customerActivityRead } from '../policies/customer.policy.js'
 
 const GOAL_ACTIONS = {
   inspect_orders:'orders.list', inspect_order:'orders.get', analyze_order_failures:'orders.analyzeFailures',
@@ -28,18 +30,28 @@ export function semanticValidateIntent(intent, context, authContext) {
 
   for (const goal of parsed.goals) {
     validateGoalParameters(goal.type, goal.parameters)
-    const resolved = resolveIntentContext(context, goal)
+    const permissions = customerGoalPermissions[goal.type] || (goal.type === 'generate_report' && goal.parameters.reportType === 'customer_activity'
+      ? [...customerActivityRead, 'reports:generate'] : GOAL_PERMISSIONS[goal.type] || [])
+    const required = goal.type === 'inspect_customer' && goal.parameters.includeContacts
+      ? [...permissions, 'customers:read_sensitive'] : permissions
+    const missing = required.filter((permission) => !authContext.permissions?.includes(permission))
+    if (missing.length) permissionIssues.push({ goalType: goal.type, missingPermissions: missing })
+    const effective = requiresCustomerIdentity(goal) && !['customerId', 'customerCode', 'customerName', 'reference'].some((key) => goal.parameters[key])
+      ? { ...goal, parameters: { ...goal.parameters, reference: 'this_customer' } } : goal
+    const resolved = resolveIntentContext(context, effective)
     if (resolved.clarification) {
-      return { schemaVersion:1, status:'needs_clarification', goals:[], clarification:resolved.clarification, requiresConfirmation:false, permissionIssues:[] }
+      const customerClarification = resolved.clarification.missingFields.includes('customerReference')
+      if (customerClarification && missing.length) {
+        resolvedGoals.push(effective)
+        continue
+      }
+      return { schemaVersion:1, status:'needs_clarification', goals:[], clarification: {
+        ...resolved.clarification,
+        ...(customerClarification ? { draftGoals: parsed.goals, customerGoalIndex: parsed.goals.indexOf(goal), ordered: parsed.ordered } : {}),
+      }, requiresConfirmation:false, permissionIssues:[] }
     }
 
-    const permissions = GOAL_PERMISSIONS[goal.type] || []
-    const missing = permissions.filter((permission) => !authContext.permissions?.includes(permission))
-    if (missing.length) {
-      permissionIssues.push({ goalType:goal.type, missingPermissions:missing })
-    }
-
-    if (goal.type === 'update_stock' || goal.type === 'update_order_status' || goal.type === 'cancel_order') requiresConfirmation = true
+    if (goal.type === 'update_stock' || goal.type === 'update_order_status' || goal.type === 'cancel_order' || isCustomerWrite(goal.type)) requiresConfirmation = true
 
     let parameters = resolved.parameters
     if (goal.type === 'compare_products') {

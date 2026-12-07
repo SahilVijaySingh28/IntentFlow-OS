@@ -31,7 +31,7 @@ export function buildRecoveryPlan(workflow, auth, refreshConfirmation) {
   const mutation = steps.find((step) => step.stepId === mutationId && step.requiresConfirmation && step.status === 'pending')
   const sourceId = mutation?.parameters.expectedVersion?.fromStep
   const source = steps.find((step) => step.stepId === sourceId && step.status === 'completed')
-  const goalType = { 'inventory.get': 'inspect_product', 'orders.get': 'inspect_order' }[source?.actionId]
+  const goalType = { 'inventory.get': 'inspect_product', 'orders.get': 'inspect_order', 'customers.get': 'inspect_customer' }[source?.actionId]
   if (!goalType || steps.length >= 40) throw new AppError(409, 'RECOVERY_NOT_AVAILABLE', 'This workflow cannot refresh its review safely.')
   const goal = { type: goalType, parameters: source.parameters, outputPreference: 'summary' }
   const { plan } = planWorkflow({ goals: [goal] }, workflow.contextSnapshot, auth, workflow.referenceTime)

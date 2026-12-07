@@ -26,7 +26,7 @@ function terminalize(workflow, status) {
 
 function writeReceipt(parameters) {
   return Object.fromEntries(Object.entries(parameters).filter(([key]) =>
-    ['productId', 'orderId', 'expectedVersion', 'operation', 'quantity', 'status', 'reportType', 'format', 'filters'].includes(key)))
+    ['productId', 'orderId', 'customerId', 'customerCode', 'expectedVersion', 'operation', 'quantity', 'status', 'reportType', 'format', 'filters'].includes(key)))
 }
 
 export async function executeWorkflow(workflowId, auth, planVersion) {
@@ -183,7 +183,7 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
           await checkExecutionClaim()
           dispatched = true
           try {
-            output = await action.handler(parameters, current)
+            output = await action.handler(parameters, { ...current, executionId, stepId: id })
             break
           } catch (error) {
             const failure = classifyExecutionError(error, { action, phase: 'dispatched' })

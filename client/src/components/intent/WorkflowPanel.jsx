@@ -9,13 +9,25 @@ function Confirmation({ confirmation }) {
   return (
     <section className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
       <h3 className="font-semibold">{confirmation.status === 'approved' ? 'Approved change' : 'Review this change'}</h3>
-      {confirmation.preview.map(({ stepId, preview }) => (
+      {confirmation.preview.map(({ stepId, preview, parameters }) => (
         <div key={stepId} className="mt-2 space-y-1">
           {preview.productId ? (
             <>
               <p>{preview.productName} ({preview.sku})</p>
               <p>Stock changes from {formatNumber(preview.currentStock)} to {formatNumber(preview.proposedStock)} units.</p>
               <p>{statusLabel(preview.operation)} {preview.operation === 'set' ? 'to' : 'by'} {formatNumber(preview.quantity)} units requested.</p>
+            </>
+          ) : preview.resource?.type === 'customer' ? (
+            <>
+              <p>{preview.resource.id ? 'Update customer profile' : 'Create an active customer profile'}</p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                {preview.proposed.changedFields?.map((field) => <div className="contents" key={field}>
+                  <dt className="capitalize text-[var(--text-muted)]">{field}</dt>
+                  <dd className="break-all">{preview.before[field] == null ? '' : preview.before[field] + ' → '}{parameters[field] ?? 'Clear field'}</dd>
+                </div>)}
+              </dl>
+              {preview.proposed.status && preview.resource.id && <p>Existing orders and user accounts are preserved.</p>}
+              {parameters.reason && <p>Reason: {parameters.reason}</p>}
             </>
           ) : (
             <>
@@ -24,7 +36,7 @@ function Confirmation({ confirmation }) {
               {preview.reason && <p>{preview.reason}. {preview.consequences}</p>}
             </>
           )}
-          <p className="text-xs text-[var(--text-muted)]">Record version {preview.recordVersion} · expires {formatDateTime(confirmation.expiresAt)}</p>
+          <p className="text-xs text-[var(--text-muted)]">{(preview.recordVersion ?? preview.resource?.version) != null && <>Record version {preview.recordVersion ?? preview.resource?.version} · </>}Expires {formatDateTime(confirmation.expiresAt)}</p>
         </div>
       ))}
     </section>
@@ -45,6 +57,9 @@ function Result({ step, data }) {
       {summary.totalMatchingOrders != null && <p>{formatNumber(summary.totalMatchingOrders)} matching orders{filters?.status && ` · ${statusLabel(filters.status)}`}{filters?.range && ` · ${statusLabel(filters.range)}`}</p>}
       {summary.totalFailed != null && <p>{formatNumber(summary.totalFailed)} failed orders out of {formatNumber(summary.totalOrders)}</p>}
       {summary.totalMatchingProducts != null && <p>{formatNumber(summary.totalMatchingProducts)} matching products</p>}
+      {summary.totalMatchingCustomers != null && <p>{formatNumber(summary.totalMatchingCustomers)} matching customers</p>}
+      {summary.realizedSalesPaise != null && <p>{formatPaise(summary.realizedSalesPaise)} in realized sales</p>}
+      {summary.changedFields && summary.customerCode && <p>{summary.customerCode} · saved version {summary.recordVersion}</p>}
       {step.actionId === 'inventory.compare' && compared && <p>{compared.map((item) => item.name).join(', ')}. Highest stock {formatNumber(summary.highestStock)}. Lowest price {formatPaise(summary.lowestPricePaise)}. {compared.filter((item) => ['low_stock', 'out_of_stock'].includes(item.stockClassification)).length} at low or zero stock.</p>}
       {summary.updatedStock != null && <p>{summary.productName} ({summary.sku}) · stock updated from {summary.previousStock} to {summary.updatedStock} units · version {summary.recordVersion}</p>}
       {summary.reportId && <p>Report {summary.reportNumber} · {statusLabel(summary.reportType)}{summary.range && ` · ${summary.range}`} · {summary.recordCount} records{summary.generatedAt && ` · ${formatDateTime(summary.generatedAt)}`}</p>}
@@ -79,6 +94,11 @@ export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExec
       {workflow.status === 'awaiting_clarification' && clarification && <div className="space-y-2 rounded-md border border-[var(--border)] p-3">
         <h4 className="text-sm font-medium">{clarification.question}</h4>
         <p className="text-xs text-[var(--text-muted)]">{clarification.answerHint}</p>
+        {clarification.choices?.length > 0 && <ul className="space-y-1 text-xs">
+          {clarification.choices.map((choice) => <li key={choice.customerCode}><button type="button" className={neutralButton} onClick={() => setAnswer(choice.customerCode)}>
+            {choice.name} · {choice.customerCode} · {choice.city}, {choice.state}
+          </button></li>)}
+        </ul>}
         {workflow.canClarify && clarification.kind !== 'unsupported' && <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); if (answer.trim()) onClarify(answer.trim()) }}>
           <input aria-label="Clarification answer" value={answer} onChange={(event) => setAnswer(event.target.value)} maxLength={240} className="min-w-40 flex-1 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm" />
           <button type="submit" className={primaryButton} disabled={busy || !answer.trim()}>Continue workflow</button>

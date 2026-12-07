@@ -1,7 +1,9 @@
 import { GoogleGenAI } from '@google/genai'
 import { goalSchemas, interpretedIntentSchema, SUPPORTED_GOAL_TYPES } from './intentSchemas.js'
+import { isCustomerWrite } from './customerIntent.js'
 
-const goalParameterGuide = SUPPORTED_GOAL_TYPES.map((type) => {
+const providerGoalTypes = SUPPORTED_GOAL_TYPES.filter((type) => !isCustomerWrite(type))
+const goalParameterGuide = providerGoalTypes.map((type) => {
   const fields = Object.keys(goalSchemas[type].shape).filter((field) => field !== 'requiresConfirmation')
   return `${type}: ${fields.join(', ')}`
 }).join('\n')
@@ -15,7 +17,7 @@ const responseJsonSchema = {
       type:'array',maxItems:8,items:{
         type:'object',
         properties:{
-          type:{type:'string',enum:SUPPORTED_GOAL_TYPES},
+          type:{type:'string',enum:providerGoalTypes},
           parameters:{type:'object',additionalProperties:true},
         },
         required:['type','parameters'],additionalProperties:false,
@@ -40,6 +42,8 @@ export async function interpretWithGemini({ objective, context, authContext, con
     currentPage: context.currentPage,
     selectedProductCount: context.selectedProductIds?.length || 0,
     selectedOrderCount: context.selectedOrderIds?.length || 0,
+    selectedCustomerCount: context.selectedCustomerIds?.length || 0,
+    activeCustomer: Boolean(context.activeCustomerId),
     activeProduct: Boolean(context.activeProductId), activeOrder: Boolean(context.activeOrderId),
     activeReport: Boolean(context.activeReportId), recentReport: Boolean(context.recentReportId),
     range: context.activeFilters?.range,
@@ -66,7 +70,9 @@ ${goalParameterGuide}`,
     if (Buffer.byteLength(text, 'utf8') > 16 * 1024) throw new Error('Gemini response exceeds the output limit')
     let parsedJson
     try { parsedJson = JSON.parse(text) } catch { const error = new Error('Gemini returned invalid JSON'); error.code='INVALID_PROVIDER_RESPONSE'; throw error }
-    return interpretedIntentSchema.parse(parsedJson)
+    const parsed = interpretedIntentSchema.parse(parsedJson)
+    if (parsed.goals.some((goal) => isCustomerWrite(goal.type))) throw new Error('Customer writes require the local interpreter')
+    return parsed
   } finally {
     clearTimeout(timeout)
   }

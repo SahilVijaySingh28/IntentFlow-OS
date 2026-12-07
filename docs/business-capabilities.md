@@ -11,9 +11,15 @@
 | Find low-stock products | `getLowStockProducts` | `inventory:read` | No | Verify stock against reorder level |
 | Compare products | `compareProducts` | `inventory:read`, `inventory:compare` | No | Verify 2–5 requested identifiers |
 | Update stock | `updateProductStock` | `inventory:update` | Yes | Confirmation; verify previous/resulting stock and version |
+| List and inspect customers | `listCustomers`, `getCustomerById`, `getCustomerByCode` | `customers:read`, additional permission for contacts | No | Verify requested filters and exact customer identity |
+| Inspect customer order history | `getCustomerOrders` | Customer read, `customers:orders:read` and `orders:read` | No | Verify scoped customer, order filters and pagination |
+| Analyze customer activity | `getCustomerActivity` | Customer history access, `analytics:read` and `customers:activity:read` | No | Verify reporting scope, counts and realized sales |
+| Compare customers | `compareCustomers` | Activity permissions and `customers:compare` | No | Verify ordered, distinct IDs and all tied leaders |
+| Create or edit customer profile | `createCustomer`, `updateCustomer` | Customer read and contact access, plus `customers:create` or `customers:update` | Yes | Intent approval. Read back resulting fields and version. |
+| Activate or deactivate customer | `updateCustomerStatus` | Customer read and admin-only `customers:status:update` | Yes | Intent approval. Verify status and next version. |
 | Sales summary | `getSalesSummary` | `analytics:read`, `orders:read` | No | Verify date range and recognition rules |
 | Failure analysis | `getFailureAnalysis` | `orders:read` | No | Verify period and failure distribution |
-| Generate report | `generateReport` | `reports:generate` plus underlying permissions | Stores metadata/snapshot | Confirmation; verify report number, count and snapshot |
+| Generate report | `generateReport` | `reports:generate` plus underlying permissions | Stores metadata and snapshot | Explicit intent request. Verify report ownership, filters, count and snapshot. |
 | List/get report | `listReports` / `getReportById` | Own or cross-user report permission | No | Re-check ownership and current permission |
 
-This inventory is ready for future intent integration. It does not implement Gemini calls, an action registry, confirmation orchestration, or workflow execution.
+Manual operations and intent workflows call these services through their respective permission and verification paths. [Registered actions and schemas](action-registry.md) · [Architecture gap analysis](project-gap-analysis.md)

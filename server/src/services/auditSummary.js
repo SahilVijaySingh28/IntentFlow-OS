@@ -10,11 +10,11 @@ const publicKeys = new Set(`
   interpretationDurationMs browserDurationMs executionDurationMs totalDurationMs retryCount replanCount resumeCount
   planVersion preservedCompleted from to invalidatedStepId newStepId estimatedCost waitMs risk
   category recovery code status previousStatus updatedStatus recordVersion expectedVersion operation quantity
-  verified browserVerified evidence observedState summary downloadInitiated command decision
+  verified browserVerified evidence observedState summary downloadInitiated command decision customerId customerCode changedFields totalMatchingCustomers
 `.trim().split(/\s+/))
 const values = new Set([
   ...AUDIT_STATUSES, ...WORKFLOW_STATUSES, 'approve', 'reject', 'local', 'gemini', 'understood', 'needs_clarification', 'unsupported', 'workflow_reference', 'clarification',
-  'increase', 'decrease', 'set', 'confirmed', 'processing', 'shipped', 'delivered', 'returned',
+  'increase', 'decrease', 'set', 'confirmed', 'processing', 'shipped', 'delivered', 'returned', 'active', 'inactive',
   'navigation', 'read_only', 'reversible_ui', 'durable_write', 'sensitive_write', 'browser_effect',
   'applyFilters', 'navigate', 'openOrder', 'openProduct', 'openReport', 'downloadReport', 'compareProducts', 'highlightDashboard',
   'client_observation', 'database_read_back', 'transient_network', 'permission', 'ambiguity', 'validation', 'dependency_unavailable',
@@ -33,6 +33,9 @@ export function auditSummary(value, key, depth = 0) {
       invalidatedStepId: /^step-[1-9]\d?$/,
       newStepId: /^step-[1-9]\d?$/,
       reportNumber: /^IFR-[A-Z0-9-]{3,35}$/,
+      customerId: /^[a-f0-9]{24}$/,
+      customerCode: /^IFC-[A-Z\d-]{3,36}$/,
+      changedFields: /^(name|email|phone|city|state|country|status)$/,
       code: /^[A-Z][A-Z0-9_]{1,80}$/,
     }[key]
     if (structured?.test(value) || (key === 'missingPermissions' ? permissions.has(value) : values.has(value))) return value

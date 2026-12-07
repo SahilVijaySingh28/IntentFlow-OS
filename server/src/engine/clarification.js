@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import AppError from '../utils/AppError.js'
 import { extractSku, parseLocalIntent } from './localIntentParser.js'
 import { semanticValidateIntent } from './intentValidator.js'
+import { customerCode } from '../validators/customer.validators.js'
 
 const stockOperation = /\b(increase|decrease|set)\b/i
 const stockQuantity = /\b(?:by|to)\s+(\d+)\b/i
@@ -11,6 +12,7 @@ const fail = (message) => { throw new AppError(400, 'CLARIFICATION_ANSWER_INVALI
 export function clarificationRecord(question, original, version) {
   const missing = question?.missingFields ?? []
   let kind = 'unsupported'
+  if (missing.includes('customerReference') && question.draftGoals?.length) kind = 'customer'
   if (!compound.test(original)) {
     if (/\bstock\b/i.test(original) && missing.some((field) => ['productReference', 'operation', 'quantity'].includes(field))) kind = 'stock'
     if (missing.includes('orderReference')) kind = 'order'
@@ -20,7 +22,8 @@ export function clarificationRecord(question, original, version) {
     id: crypto.randomUUID(), kind, question: question?.question ?? 'What should this workflow do?',
     missingFields: missing, status: 'pending', planVersion: version,
     expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
-    answerHint: { stock: 'Enter a SKU, such as SKU IF-OFF-0004, and include any requested quantity.', order: 'Enter the order number, such as IFO-000001.', report: 'Choose sales, failed orders, inventory, or low stock.', unsupported: 'This question requires a newly phrased objective.' }[kind],
+    ...(kind === 'customer' ? { choices: question.choices || [], draftGoals: question.draftGoals, customerGoalIndex: question.customerGoalIndex, ordered: Boolean(question.ordered) } : {}),
+    answerHint: { stock: 'Enter a SKU, such as SKU IF-OFF-0004, and include any requested quantity.', order: 'Enter the order number, such as IFO-000001.', report: 'Choose sales, failed orders, inventory, or low stock.', customer: 'Enter the exact customer code shown in the workspace.', unsupported: 'This question requires a newly phrased objective.' }[kind],
   }
 }
 
@@ -58,6 +61,16 @@ export function applyClarification(workflow, answer, auth) {
     const effective = /\bwhy\b/i.test(original) && !/\b(?:cancel|update|change|set)\b/i.test(original)
       ? `Open order ${orderNumber}` : original.replace(/\b(?:(?:my|the) (?:last|latest|most recent)|this|current|selected|the) order\b/i, `order ${orderNumber}`)
     parsed = parseLocalIntent(effective, context, workflow.referenceTime)
+  } else if (kind === 'customer') {
+    const code = customerCode.safeParse(answer)
+    const { draftGoals, customerGoalIndex, choices, ordered } = workflow.clarification
+    if (!code.success || (choices.length && !choices.some((choice) => choice.customerCode === code.data))) fail('Enter a customer code from the offered choices.')
+    const goals = draftGoals.map((goal, index) => {
+      if (index !== customerGoalIndex) return goal
+      const { reference: _reference, customerName: _name, customerId: _id, ...parameters } = goal.parameters
+      return { ...goal, parameters: { ...parameters, customerCode: code.data } }
+    })
+    parsed = { schemaVersion: 1, status: 'understood', ordered, goals }
   } else if (kind === 'report') {
     const type = answer.trim().toLowerCase().replace(/\s+report[.!]?$/, '')
     if (!['sales', 'failed orders', 'inventory', 'low stock'].includes(type)) fail('Choose sales, failed orders, inventory, or low stock.')
