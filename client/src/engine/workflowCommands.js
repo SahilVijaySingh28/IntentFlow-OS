@@ -40,7 +40,7 @@ export async function runBrowserCommand({ workflow, command, actor, location, na
     const current = location()
     const destination = actionDestination(action, current)
     progress('Applying application state')
-    const changingLocation = current.pathname !== destination.pathname ||
+    const changingLocation = pending.attempts > 1 || current.pathname !== destination.pathname ||
       queryKey(Object.fromEntries(new URLSearchParams(current.search))) !== destination.search ||
       (action.parameters.expectedVersion !== undefined && useContextStore.getState().workspace?.detail?.recordVersion !== action.parameters.expectedVersion)
     if (changingLocation) {
@@ -70,7 +70,7 @@ export async function runBrowserCommand({ workflow, command, actor, location, na
       }
       signal.throwIfAborted()
       progress('Initiating PDF download')
-      try { downloadReportPdf(report) } catch { throw new BrowserActionError('UI_EXPORT_FAILED', 'PDF generation or download failed.') }
+      try { await downloadReportPdf(report, signal) } catch { throw new BrowserActionError('UI_EXPORT_FAILED', 'PDF generation or download failed.') }
       evidence.downloadInitiated = true
     }
     acknowledgment = { status: 'completed', observedState: evidence, ...(claimId ? { claimId } : {}) }

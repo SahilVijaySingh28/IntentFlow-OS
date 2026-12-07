@@ -71,7 +71,9 @@ function backend(id, name, requiredPermissions, parameterSchema, outputSchema, h
     id, name, description: name, module, requiredPermissions, parameterSchema, outputSchema,
     outputContract: Object.fromEntries(Object.entries(outputSchema.shape || {}).map(([key, field]) => [key, field.def.type])),
     executionTarget: 'backend', capability: capabilities[id] || fact, requires, provides: [fact], estimatedCost, mutatesState,
-    requiresConfirmation, retryPolicy: { automaticRetry: false }, handler, plan, referenceFields, verify, verificationKey: id,
+    risk: requiresConfirmation ? 'sensitive_mutation' : mutatesState ? 'persistent_creation' : 'read_only',
+    requiresConfirmation, retryPolicy: mutatesState ? { automaticRetry: false } : { automaticRetry: true, maxAttempts: 3 },
+    handler, plan, referenceFields, verify, verificationKey: id,
     verificationStrategy: mutatesState ? 'Validate the result and read the authoritative record.' : 'Validate the returned result and its scope.',
   })
 }
@@ -112,6 +114,7 @@ function frontend(id, name, permissions, parameterSchema, command, fact, plan, r
   registerAction({
     id, name, description: name, module: 'ui', requiredPermissions: permissions, parameterSchema,
     executionTarget: 'frontend', capability: route ? 'workspace_navigated' : capabilities[id] || fact, requires: [], provides: [fact], estimatedCost: 1,
+    risk: command === 'downloadReport' ? 'browser_effect' : 'reversible_ui',
     mutatesState: false, requiresConfirmation: false, retryPolicy: { automaticRetry: false },
     outputContract: { frontendCommand: 'object' }, frontendCommand: { command, ...(route ? { route } : {}) },
     verificationStrategy: 'Wait for browser execution and acknowledgment.', plan,

@@ -125,7 +125,7 @@ describe('report export', () => {
     acknowledgeBrowserCommand.mockResolvedValueOnce({ status: 'completed' })
     await expect(run()).resolves.toEqual({ status: 'completed' })
     expect(claimBrowserExport).toHaveBeenCalledTimes(1)
-    expect(downloadReportPdf).toHaveBeenCalledWith(report)
+    expect(downloadReportPdf).toHaveBeenCalledWith(report, expect.any(AbortSignal))
     const [, , body] = acknowledgeBrowserCommand.mock.lastCall
     expect(body).toMatchObject({ status: 'completed', claimId: expect.any(String),
       observedState: { route: '/reports', resourceId: id, downloadInitiated: true } })

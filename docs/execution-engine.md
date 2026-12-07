@@ -17,11 +17,11 @@
 
 Execution calls the same services as the regular protected APIs. It reloads the current account and checks permissions at plan time, confirmation, execution and before each action. Registry schemas validate the actual inputs and outputs. Stock, order and report writes are read back from MongoDB and checked against their requested state. Workflow history stores result summaries and bounded samples. Full report snapshots are available through the existing authorized Reports API.
 
-An initial execute request runs the sensitive action's prerequisites and prepares a preview. The confirmation binds the owner, workflow, plan version, action parameters, target, version and expiry. Approval and claim acquisition use atomic state transitions. The next execute request rechecks the preview and underlying record before dispatching the write. The service's version check protects the interval between preview checks and the write. Multiple mutations require fresh approval for each action.
+An adaptive start or an initial execute request runs the sensitive action's prerequisites and prepares a preview. The confirmation binds the owner, workflow, plan version, action parameters, target, version and expiry. Approval and claim acquisition use atomic state transitions. The next execute request rechecks the preview and underlying record before dispatching the write. The service's version check protects the interval between preview checks and the write. Multiple mutations require fresh approval for each action.
 
 ## Failures and persistence
 
-MongoDB owns the execution claim and progress. Step results, verification, attempts, timings and audit events persist as execution advances. An action failure preserves earlier verified work and stops the remaining steps. A write with an uncertain outcome records the attempted parameters and ends in `uncertain`. A detail read can reconcile a claim after its two-minute lease expires and fences the original worker's progress updates. An in-flight database write may still commit. Reconciliation requires checking the underlying record before submitting the objective again. The executor never automatically retries writes.
+MongoDB owns the execution claim and progress. Step results, verification, attempts, timings and audit events persist as execution advances. An action failure preserves earlier verified work. Eligible reads can retry within their budget, and other failures stop or pause for recovery. A write with an uncertain outcome records the attempted parameters and ends in `uncertain`. A detail read can reconcile a claim after its two-minute lease expires and fences the original worker's progress updates. An in-flight database write may still commit. Reconciliation requires checking the underlying record before submitting the objective again. The executor never automatically retries writes.
 
 Legacy workflow history remains readable. Use a new plan when executing an objective stored under older contracts. The runner is synchronous and in process. Audit events are separate writes and the workflow exposes an audit warning when an event cannot be stored.
 
@@ -30,6 +30,8 @@ Legacy workflow history remains readable. Use a new plan when executing an objec
 Authorized details expose `pendingCommands`. Every entry uses a registered `command` with `stepId`, `actionId` and validated `parameters`. For example, a failed-order read emits `applyFilters` with `route: "/orders"` and `filters: { status: "failed", range: "last_7_days" }`.
 
 Step 12 issues one browser command at a time. Authenticated acknowledgments carry the plan version, exact pending step and issued command ID. The server compares the observation with the expected state, atomically records it once and resumes eligible steps through the same execution claim. Backend writes retain their independent verification. See [frontend workflow execution](frontend-workflow-execution.md).
+
+For Step 13 mode selection, retry budgets, clarification, and renewal, see [workflow recovery](workflow-recovery.md).
 
 ## Isolated database tests
 

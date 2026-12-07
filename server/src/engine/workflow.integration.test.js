@@ -146,6 +146,9 @@ describeMongo('Step 11 with isolated MongoDB', () => {
       const response = await execute(prepared.id)
       const workflow = response.body.data.workflow
       expect(workflow).toMatchObject({ status: 'uncertain', completedSteps: 1, failedSteps: 1, error: { code: 'MUTATION_OUTCOME_UNCERTAIN' } })
+      expect((await resume(workflow)).status).toBe(409)
+      const evidence = await api('get', `/workflows/${prepared.id}/reconciliation`)
+      expect(evidence.body.data?.reconciliation).toMatchObject({ outcome: 'unknown', observed: { stock: before.stock + 7 } })
       expect(workflow.plan[1].writeAttempt).toMatchObject({ productId: String(fixtures.product._id), quantity: 7 })
       expect(workflow.stepResults['step-1'].verification.verified).toBe(true)
       expect((await execute(prepared.id)).status).toBe(409)
@@ -309,5 +312,160 @@ describeMongo('Step 11 with isolated MongoDB', () => {
     })
     expect(failed.body.data.workflow).toMatchObject({ status: 'partially_completed', completedSteps: 3, failedSteps: 1, error: { code: 'UI_EXPORT_FAILED' } })
     expect((await api('post', path, 'manager', { planVersion: 1, commandId: download.commandId, claimId })).status).toBe(409)
+  })
+  const start = (objective, role = 'manager', context = {}, fields = {}) => api('post', '/workflows/start', role, {
+    objective, idempotencyKey: crypto.randomUUID(), context, ...fields,
+  })
+  const resume = (workflow, options = {}, role = 'manager') => api('post', `/workflows/${workflow.id}/resume`, role, {
+    planVersion: workflow.planVersion, ...options,
+  })
+  const fixtureProduct = () => Product.findById(fixtures.product._id).lean()
+
+  it('starts safe workflows automatically, preserves preview, and denies unauthorized compounds', async () => {
+    const auto = (await start('Show failed orders from the last seven days')).body.data.workflow
+    expect(auto).toMatchObject({ executionMode: 'automatic', status: 'awaiting_client', completedSteps: 1 })
+    expect(auto.stepResults['step-1'].verification.verified).toBe(true)
+    const preview = (await start('Show failed orders', 'manager', {}, { preview: true })).body.data.workflow
+    expect(preview).toMatchObject({ status: 'pending', completedSteps: 0, canExecute: true })
+    const denied = await start('Show failed orders then increase stock of SKU-STEP11 by 5 units', 'employee')
+    expect(denied.body.data).toMatchObject({ status: 'permission_denied', workflow: null })
+    expect(denied.body.data.permissionIssues.flatMap((item) => item.missingPermissions)).toContain('inventory:update')
+  })
+
+  it('clarifies the same workflow without changing quantity or bypassing authorization', async () => {
+    const before = await fixtureProduct()
+    const workflow = (await start('Increase the stock of this product by 9 units')).body.data.workflow
+    expect(workflow).toMatchObject({ status: 'awaiting_clarification', completedSteps: 0, canClarify: true })
+    const reply = (answer, role = 'manager', planVersion = workflow.planVersion) =>
+      api('post', `/workflows/${workflow.id}/clarify`, role, { clarificationId: workflow.clarification.id, planVersion, answer })
+    expect((await reply('Increase SKU-STEP11 by 10')).body.code).toBe('CLARIFICATION_ANSWER_INVALID')
+    expect((await reply('SKU-STEP11', 'manager', 2)).status).toBe(409)
+    expect((await reply('SKU-STEP11', 'employee')).status).toBe(404)
+    const accepted = await reply('SKU-STEP11')
+    expect(accepted.body.data?.workflow, JSON.stringify(accepted.body)).toMatchObject({
+      id: workflow.id, planVersion: 2, status: 'awaiting_confirmation', clarification: { status: 'answered' },
+      confirmation: { preview: [{ preview: { currentStock: before.stock, quantity: 9, proposedStock: before.stock + 9 } }] },
+    })
+    expect(accepted.body.data.workflow.clarification).not.toHaveProperty('answerHash')
+    expect((await reply('SKU-STEP11')).body.data.workflow).toMatchObject({ planVersion: 2, status: 'awaiting_confirmation' })
+    expect(await fixtureProduct()).toMatchObject({ stock: before.stock, __v: before.__v })
+  })
+
+  it('keeps an order workflow pending for review when the preview required clarification', async () => {
+    const objective = 'Why the order was failed my last order'
+    const idempotencyKey = crypto.randomUUID()
+    const initial = await start(objective, 'manager', {}, { preview: true, idempotencyKey })
+    const workflow = initial.body.data.workflow
+    expect(workflow).toMatchObject({ status: 'awaiting_clarification', canClarify: true })
+    const response = await api('post', `/workflows/${workflow.id}/clarify`, 'manager', {
+      clarificationId: workflow.clarification.id, planVersion: workflow.planVersion, answer: fixtures.order.orderNumber,
+    })
+    expect(response.body.data.workflow).toMatchObject({
+      id: workflow.id, planVersion: 2, status: 'pending', completedSteps: 0, canExecute: true, continuationPending: false,
+    })
+    const replay = await start(objective, 'manager', {}, { idempotencyKey })
+    expect(replay.body.data.workflow).toMatchObject({ id: workflow.id, status: 'pending', completedSteps: 0 })
+    const executed = await api('post', `/workflows/${workflow.id}/execute`, 'manager', { planVersion: 2 })
+    expect(executed.body.data.workflow).toMatchObject({ status: 'awaiting_client', completedSteps: 1 })
+  })
+
+  it('refreshes stale data in a new plan version and preserves the verified prerequisite', async () => {
+    const workflow = (await start('Increase the stock of SKU-STEP11 by 3 units')).body.data.workflow
+    expect(workflow.status).toBe('awaiting_confirmation')
+    const updated = await Product.findByIdAndUpdate(fixtures.product._id, { $inc: { stock: 1, __v: 1 } }, { returnDocument: 'after' })
+    expect((await confirm(workflow)).body.code).toBe('CONFIRMATION_STATE_CHANGED')
+    expect((await resume(workflow, {}, 'employee')).status).toBe(404)
+    const refreshed = await resume(workflow)
+    expect(refreshed.body.data?.workflow, JSON.stringify(refreshed.body)).toMatchObject({
+      id: workflow.id, planVersion: 2, status: 'awaiting_confirmation', completedSteps: 2,
+      revisions: [{ from: 1, to: 2, preservedCompleted: 1 }],
+      confirmation: { preview: [{ preview: { currentStock: updated.stock, proposedStock: updated.stock + 3, recordVersion: updated.__v } }] },
+    })
+    const replacement = refreshed.body.data.workflow
+    expect(replacement.stepResults['step-1']).toEqual(workflow.stepResults['step-1'])
+    expect((await confirm(workflow)).status).toBe(409)
+    expect((await execute(workflow.id)).status).toBe(409)
+    expect((await fixtureProduct()).stock).toBe(updated.stock)
+    expect((await confirm(replacement)).status).toBe(200)
+    const result = await api('post', `/workflows/${workflow.id}/execute`, 'manager', { planVersion: 2 })
+    expect(result.body.data.workflow).toMatchObject({ status: 'awaiting_client', completedSteps: 3 })
+    expect(await fixtureProduct()).toMatchObject({ stock: updated.stock + 3, __v: updated.__v + 1 })
+  })
+
+  it('audits bounded transient read retries and resumes without rerunning completed reads', async () => {
+    const temporary = () => Object.assign(new Error('private_connection_marker'), { name: 'MongoNetworkTimeoutError' })
+    const lookup = vi.spyOn(inventory, 'getProductBySku').mockRejectedValueOnce(temporary())
+    try {
+      const succeeded = (await start('Show product SKU-STEP11')).body.data.workflow
+      expect(succeeded).toMatchObject({ status: 'awaiting_client', metrics: { retryCount: 1 } })
+      expect(succeeded.plan[0]).toMatchObject({ attempts: 2, status: 'completed' })
+      const history = await api('get', `/audit?workflowId=${succeeded.id}&order=asc`)
+      expect(history.body.data.events.map((event) => event.eventType)).toEqual(expect.arrayContaining(['action_retry_scheduled', 'action_retried', 'state_verified']))
+      expect(JSON.stringify(history.body)).not.toContain('private_connection_marker')
+      expect((await api('get', `/audit?workflowId=${succeeded.id}`, 'employee')).body.data.events).toEqual([])
+      expect((await api('get', `/audit?workflowId=${succeeded.id}`, 'admin')).body.data.events.length).toBeGreaterThan(0)
+      lookup.mockRejectedValue(temporary())
+      const failed = (await start('Show product SKU-STEP11')).body.data.workflow
+      expect(failed).toMatchObject({ status: 'failed', canResume: true, error: { recovery: 'retry_read' }, metrics: { retryCount: 2 } })
+      expect(failed.plan[0].attempts).toBe(3)
+      lookup.mockRestore()
+      const resumed = (await resume(failed)).body.data.workflow
+      expect(resumed).toMatchObject({ id: failed.id, status: 'awaiting_client', metrics: { resumeCount: 1 } })
+      expect(resumed.plan[0].attempts).toBe(4)
+      const command = resumed.pendingCommands[0]
+      const error = await api('post', `/workflows/${resumed.id}/steps/${command.stepId}/acknowledge`, 'manager', {
+        status: 'failed', errorCode: 'UI_DATA_LOAD_FAILED', commandId: command.commandId, planVersion: resumed.planVersion,
+      })
+      const failedBrowser = error.body.data.workflow
+      expect(failedBrowser).toMatchObject({ status: 'partially_completed', completedSteps: 1, canResume: true, error: { recovery: 'retry_browser' } })
+      const browserResumed = (await resume(failedBrowser)).body.data.workflow
+      expect(browserResumed.stepResults).toEqual(resumed.stepResults)
+      expect(browserResumed.pendingCommands[0].commandId).not.toBe(command.commandId)
+      expect(browserResumed.plan[0].attempts).toBe(4)
+    } finally { lookup.mockRestore() }
+  }, 10_000)
+
+  it('uses verified owner-scoped follow-ups and prevents duplicate automatic report creation', async () => {
+    const previous = (await start('Show failed orders from the last seven days')).body.data.workflow
+    const context = { previousWorkflowId: previous.id }
+    const followUp = (await start('Show the same orders for last month', 'manager', context)).body.data.workflow
+    expect(followUp.stepResults['step-1'].result.filters).toMatchObject({ status: 'failed', range: 'last_month' })
+    expect((await start('Show the same orders for last month', 'employee', context)).body.data.workflow.status).toBe('awaiting_clarification')
+    const idempotencyKey = crypto.randomUUID()
+    const responses = await Promise.all([
+      start('Generate a PDF report for these results', 'manager', context, { idempotencyKey }),
+      start('Generate a PDF report for these results', 'manager', context, { idempotencyKey }),
+    ])
+    expect(responses.map((entry) => entry.status)).toEqual([201, 201])
+    const workflowId = responses[0].body.data.workflow.id
+    expect(responses[1].body.data.workflow.id).toBe(workflowId)
+    const persisted = (await get(workflowId)).body.data.workflow
+    expect(persisted.plan.filter((step) => step.actionId === 'reports.generate')).toMatchObject([{ status: 'completed', attempts: 1 }])
+    const open = (await start('Open the report we just generated', 'manager', { previousWorkflowId: workflowId })).body.data.workflow
+    expect(open).toMatchObject({ status: 'awaiting_client', completedSteps: 1 })
+  })
+
+  it('honors cancellation after a running read finishes and skips later work', async () => {
+    const original = inventory.getProductBySku
+    let allowRead
+    let entered
+    const dispatched = new Promise((resolve) => { entered = resolve })
+    const blocked = new Promise((resolve) => { allowRead = resolve })
+    const lookup = vi.spyOn(inventory, 'getProductBySku').mockImplementationOnce(async (...args) => {
+      entered()
+      await blocked
+      return original(...args)
+    })
+    const objective = start('Show product SKU-STEP11').then((response) => response)
+    try {
+      await Promise.race([dispatched, objective.then((response) => { throw new Error(`Expected an in-flight action (HTTP ${response.status}).`) })])
+      const active = await Workflow.findOne({ status: 'running', originalIntent: 'Show product SKU-STEP11' })
+      const cancel = await api('post', `/workflows/${active._id}/cancel`)
+      expect(cancel.body.data.workflow.cancellationRequestedAt).toBeTruthy()
+      allowRead()
+      const result = (await objective).body.data.workflow
+      expect(result).toMatchObject({ status: 'cancelled', completedSteps: 1, plan: [{ status: 'completed' }, { status: 'skipped' }] })
+      expect((await resume(result)).status).toBe(409)
+    } finally { allowRead(); lookup.mockRestore(); await objective }
   })
 })

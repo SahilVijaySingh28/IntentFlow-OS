@@ -11,6 +11,7 @@ import orderRoutes from './routes/order.routes.js'
 import productRoutes from './routes/product.routes.js'
 import reportRoutes from './routes/report.routes.js'
 import intentRoutes from './routes/intent.routes.js'
+import auditRoutes from './routes/audit.routes.js'
 import workflowRoutes from './routes/workflow.routes.js'
 import { registerApplicationActions } from './actions/all.actions.js'
 import AppError from './utils/AppError.js'
@@ -63,6 +64,7 @@ app.use('/api/products', productRoutes)
 app.use('/api/reports', reportRoutes)
 app.use('/api/intents', intentRoutes)
 app.use('/api/workflows', workflowRoutes)
+app.use('/api/audit', auditRoutes)
 
 app.get('/api/ready', async (_request, response) => {
   response.set('Cache-Control', 'no-store')

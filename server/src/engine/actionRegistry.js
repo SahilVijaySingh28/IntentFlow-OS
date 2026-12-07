@@ -19,6 +19,7 @@ function validateDefinition(definition) {
     provides: z.array(z.string().trim().min(1).max(120)).max(20).default([]),
     preconditions: z.array(z.string().trim().min(1).max(200)).max(20).default([]),
     estimatedCost: z.number().int().min(0).max(100),
+    risk: z.enum(['read_only','reversible_ui','persistent_creation','sensitive_mutation','browser_effect']),
     mutatesState: z.boolean(),
     requiresConfirmation: z.boolean(),
     retryPolicy: z.object({ automaticRetry: z.boolean(), maxAttempts: z.number().int().min(0).max(10).optional() }).strict(),
@@ -35,6 +36,10 @@ function validateDefinition(definition) {
   if (action.executionTarget === 'backend' && (!action.handler || !action.outputSchema)) throw new Error(`Backend action ${action.id} requires a handler and output schema.`)
   if (action.executionTarget === 'frontend' && (!action.frontendCommand || action.handler || action.mutatesState)) throw new Error(`Frontend action ${action.id} requires a registered command.`)
   if ((action.requiresConfirmation && !action.mutatesState) || (action.mutatesState && action.retryPolicy.automaticRetry)) throw new Error(`Invalid write policy for ${action.id}.`)
+  const expectedRisk = action.executionTarget === 'frontend'
+    ? (action.frontendCommand.command === 'downloadReport' ? 'browser_effect' : 'reversible_ui')
+    : action.requiresConfirmation ? 'sensitive_mutation' : action.mutatesState ? 'persistent_creation' : 'read_only'
+  if (action.risk !== expectedRisk || action.retryPolicy.automaticRetry && action.risk !== 'read_only') throw new Error(`Invalid risk policy for ${action.id}.`)
   return action
 }
 
@@ -82,6 +87,7 @@ export function getPublicActionMetadata(authContext) {
       provides: [...action.provides],
       preconditions: [...action.preconditions],
       estimatedCost: action.estimatedCost,
+      risk: action.risk,
       mutatesState: action.mutatesState,
       requiresConfirmation: action.requiresConfirmation,
       retryPolicy: { ...action.retryPolicy },

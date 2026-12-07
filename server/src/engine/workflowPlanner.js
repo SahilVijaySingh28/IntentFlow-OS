@@ -44,7 +44,7 @@ export function planWorkflow(intent, context, auth, referenceTime = new Date()) 
           dependsOn: [...new Set([...barrier, ...(binding.dependencyIds || []), ...prerequisites.map((dependency) => dependency.stepId)])],
           status: 'pending',
           attempts: 0,
-          maxAttempts: 1,
+          maxAttempts: action.retryPolicy.automaticRetry ? action.retryPolicy.maxAttempts : 1,
           estimatedCost: action.estimatedCost,
           requiresConfirmation: action.requiresConfirmation,
           mutatesState: action.mutatesState,

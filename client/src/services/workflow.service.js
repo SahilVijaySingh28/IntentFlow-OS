@@ -40,3 +40,23 @@ export async function acknowledgeBrowserCommand(id, stepId, input, signal) {
   const response = await api.post(`/workflows/${id}/steps/${stepId}/acknowledge`, input, { signal, timeout: 45_000 })
   return response.data.data.workflow
 }
+
+export async function startWorkflow(input, signal) {
+  const response = await api.post('/workflows/start', input, { signal, timeout: 45_000 })
+  return response.data.data
+}
+
+export async function clarifyWorkflow(id, input, signal) {
+  const response = await api.post(`/workflows/${id}/clarify`, input, { signal, timeout: 45_000 })
+  return response.data.data.workflow
+}
+
+export async function resumeWorkflow(id, input, signal) {
+  const response = await api.post(`/workflows/${id}/resume`, input, { signal, timeout: 45_000 })
+  return response.data.data.workflow
+}
+
+export async function fetchReconciliation(id, signal) {
+  const response = await api.get(`/workflows/${id}/reconciliation`, { signal })
+  return response.data.data.reconciliation
+}

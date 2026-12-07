@@ -47,15 +47,21 @@ export const useWorkflowStore = create((set, get) => {
       get().controller?.abort()
       set(initial)
     },
-    plan: (objective, context) => {
-      const input = JSON.stringify({ objective, context })
+    start: (objective, context, preview = false) => {
+      const input = JSON.stringify({ objective, context, preview })
       const pending = get().planRequest
       const idempotencyKey = pending?.input === input ? pending.idempotencyKey : crypto.randomUUID()
       return request(async (signal) => {
-        const outcome = await workflowService.planWorkflow({ objective, context, idempotencyKey }, signal)
-        return { outcome, workflow: outcome.workflow, planRequest: null }
-      }, { workflow: null, outcome: null, browserProgress: null, browserNeedsRefresh: false, planRequest: { input, idempotencyKey } })
+        const outcome = await workflowService.startWorkflow({ objective, context, idempotencyKey, preview }, signal)
+        return { outcome, workflow: outcome.workflow ?? get().workflow, planRequest: null }
+      }, { outcome: null, browserProgress: null, browserNeedsRefresh: false, planRequest: { input, idempotencyKey } })
     },
+    clarify: (answer) => updateWorkflow((workflow, signal) => workflowService.clarifyWorkflow(workflow.id, {
+      clarificationId: workflow.clarification.id, planVersion: workflow.planVersion, answer,
+    }, signal)),
+    recover: (refreshConfirmation) => updateWorkflow((workflow, signal) => workflowService.resumeWorkflow(workflow.id, {
+      planVersion: workflow.planVersion, refreshConfirmation,
+    }, signal)),
     confirm: (decision) => updateWorkflow((workflow, signal) => workflowService.confirmWorkflow(workflow.id, {
       confirmationId: workflow.confirmation.id, planVersion: workflow.planVersion, decision,
     }, signal)),

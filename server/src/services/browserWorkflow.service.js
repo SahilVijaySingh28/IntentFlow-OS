@@ -1,5 +1,7 @@
-import Workflow from '../models/Workflow.js'
+import { classifyExecutionError } from '../engine/executionErrors.js'
+import { getAction } from '../engine/actionRegistry.js'
 import AppError from '../utils/AppError.js'
+import Workflow from '../models/Workflow.js'
 import { browserEvidenceMatches, browserFailureMessages, issueBrowserCommand } from '../engine/browserCommands.js'
 import { executeWorkflow, PLANNER_VERSION } from '../engine/executionEngine.js'
 import { evaluateWorkflowPermissions, reloadWorkflowUser } from '../engine/permissionEngine.js'
@@ -31,7 +33,7 @@ async function commandContext(id, stepId, input, authContext) {
 
 function pendingQuery(workflow, step, command) {
   return {
-    _id: workflow._id, userId: workflow.userId, __v: workflow.__v, status: 'awaiting_client',
+    _id: workflow._id, userId: workflow.userId, __v: workflow.__v, status: 'awaiting_client', cancellationRequestedAt: null,
     currentStepId: step.stepId, planVersion: workflow.planVersion,
     plan: { $elemMatch: { stepId: step.stepId, status: 'awaiting_client', 'resultSummary.pendingCommand.commandId': command.commandId } },
   }
@@ -95,13 +97,13 @@ export async function acknowledgeBrowserCommand(id, stepId, input, session) {
   if (passed && ['openReport', 'downloadReport'].includes(command.command)) await getReportById(command.parameters.reportId, auth)
   const completedAt = new Date()
   const durationMs = Math.max(0, completedAt - (step.startedAt || completedAt))
-  const error = passed ? null : { code: input.errorCode, message: browserFailureMessages[input.errorCode] }
+  const error = passed ? null : classifyExecutionError(new AppError(409, input.errorCode, browserFailureMessages[input.errorCode]), { action: getAction(step.actionId), workflowId: id, stepId })
   const summary = {
     commandId: input.commandId, acknowledgmentStatus: input.status, browserVerified: passed, verified: false,
     ...(passed ? { observedState: input.observedState } : {}), durationMs,
   }
   // Compare and set the whole workflow version so a second tab cannot increment counters or advance execution.
-  step.status = passed ? 'completed' : 'failed'
+  step.status = passed ? 'completed' : error.mayHaveCommitted ? 'uncertain' : 'failed'
   step.completedAt = completedAt
   step.resultSummary = summary
   if (error) step.error = error
@@ -112,14 +114,15 @@ export async function acknowledgeBrowserCommand(id, stepId, input, session) {
   }
   const completedSteps = workflow.completedSteps + Number(passed)
   const hasRemaining = passed && workflow.plan.some((item) => item.status !== 'completed')
-  const status = hasRemaining ? 'pending' : passed ? 'completed' : completedSteps ? 'partially_completed' : 'failed'
+  const status = hasRemaining ? 'pending' : passed ? 'completed' : error.mayHaveCommitted ? 'uncertain' : completedSteps ? 'partially_completed' : 'failed'
   const updated = await Workflow.findOneAndUpdate(pendingQuery(workflow, step, command), {
     $set: {
       plan: workflow.plan.map((item) => item.toObject()), status, completedSteps,
       failedSteps: workflow.failedSteps + Number(!passed), continuationPending: hasRemaining,
       'metrics.executedActionCount': completedSteps,
-      ...(hasRemaining ? {} : { completedAt, 'metrics.totalDurationMs': Math.max(0, completedAt - (workflow.startedAt || completedAt)) }),
+      ...(hasRemaining ? {} : { completedAt, 'metrics.totalDurationMs': Math.max(0, completedAt - (workflow.createdAt || completedAt)) }),
       ...(error ? { error } : {}),
+      ...(error?.recoverable || error?.mayHaveCommitted ? { executionMode: 'recovery_required' } : {}),
     },
     $unset: { currentStepId: 1 }, $inc: { __v: 1, 'metrics.browserDurationMs': durationMs },
   }, { returnDocument: 'after', runValidators: true })
@@ -130,18 +133,24 @@ export async function acknowledgeBrowserCommand(id, stepId, input, session) {
     if (stored?.commandId === input.commandId && stored.acknowledgmentStatus === input.status) return latest
     throw conflict('UI_COMMAND_CONFLICT', 'The browser command changed while processing this acknowledgment.')
   }
-  const auditData = { authContext: auth, workflowId: id, stepId, actionId: step.actionId, durationMs, attempt: step.attempts }
+  const auditData = { authContext: auth, workflowId: id, planVersion: workflow.planVersion, stepId, actionId: step.actionId, durationMs, attempt: step.attempts }
   const events = [
+    { ...auditData, eventType: 'frontend_command_acknowledged', status: passed ? 'completed' : 'failed', errorCode: error?.code },
     { ...auditData, eventType: passed ? 'action_completed' : 'action_failed', status: passed ? 'completed' : 'failed', errorCode: error?.code, errorMessage: error?.message },
     { ...auditData, eventType: passed ? 'state_verified' : 'verification_failed', status: passed ? 'completed' : 'failed',
       verificationResult: { verified: false, browserVerified: passed, evidence: 'client_observation', ...(passed ? { observedState: input.observedState } : {}) } },
   ]
+  if (error?.mayHaveCommitted) events.push({ ...auditData, eventType: 'uncertain_mutation_detected', status: 'failed', errorCode: error.code })
   if (!hasRemaining) events.push({
     authContext: auth, workflowId: id, actionId: 'workflow', status: passed ? 'completed' : 'failed',
     eventType: passed ? 'workflow_completed' : completedSteps ? 'workflow_partially_completed' : 'workflow_failed',
   })
-  const logs = await Promise.all(events.map(recordWorkflowAudit))
-  if (logs.some((log) => !log.persisted)) {
+  let auditIncomplete = false
+  for (const event of events) {
+    const { persisted } = await recordWorkflowAudit(event)
+    auditIncomplete ||= !persisted
+  }
+  if (auditIncomplete) {
     updated.auditIncomplete = true
     await Workflow.updateOne({ _id: id }, { $set: { auditIncomplete: true } })
   }

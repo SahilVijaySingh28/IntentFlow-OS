@@ -5,7 +5,7 @@ import { getProductById } from '../services/product.service.js'
 import { getOrderById } from '../services/order.service.js'
 import { canTransition } from '../utils/orderTransitions.js'
 
-const stale = () => new AppError(409, 'CONFIRMATION_STATE_CHANGED', 'The target changed. Plan a new workflow for a fresh preview.')
+const stale = () => new AppError(409, 'CONFIRMATION_STATE_CHANGED', 'The target changed. Refresh the confirmation for a current preview.')
 
 export async function previewMutation(actionId, parameters, auth) {
   if (actionId === 'inventory.updateStock') {
@@ -59,7 +59,7 @@ export async function checkConfirmation(workflow, auth, { checkTarget = true, st
       confirmation.canonicalHash !== confirmationHash(workflow, confirmation)) {
     throw new AppError(409, 'CONFIRMATION_INVALID', 'This confirmation does not match the current plan.')
   }
-  if (Date.now() >= Date.parse(confirmation.expiresAt)) throw new AppError(409, 'CONFIRMATION_EXPIRED', 'The confirmation has expired. Plan a new workflow.')
+  if (Date.now() >= Date.parse(confirmation.expiresAt)) throw new AppError(409, 'CONFIRMATION_EXPIRED', 'The confirmation has expired. Refresh the confirmation.')
   const entry = confirmation.preview[0]
   if (step && (entry.stepId !== step.stepId || entry.actionId !== step.actionId ||
       stableSerialize(entry.parameters) !== stableSerialize(parameters))) throw stale()

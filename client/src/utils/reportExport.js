@@ -1,7 +1,6 @@
-import jsPDF from 'jspdf'
-import autoTable from 'jspdf-autotable'
-
-export function downloadReportPdf(report) {
+export async function downloadReportPdf(report, signal) {
+  const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
+  signal?.throwIfAborted()
   const document = new jsPDF({ unit: 'pt', format: 'a4' })
   const pageWidth = document.internal.pageSize.getWidth()
   document.setFont('helvetica', 'bold')

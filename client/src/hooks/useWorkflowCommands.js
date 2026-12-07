@@ -59,20 +59,22 @@ export function useWorkflowCommands() {
       if (signal.aborted || !workflow || running) return
       saveTrackedWorkflow(userId, workflow.id)
       if (closed.has(workflow.status)) {
-        if (announced === workflow.id || !seen.size) return
-        announced = workflow.id
+        const outcome = `${workflow.id}:${workflow.status}:${workflow.completedSteps}:${workflow.planVersion}`
+        if (announced === outcome || !seen.size) return
+        announced = outcome
         const message = workflow.status === 'completed' ? 'Workflow completed and verified.' : workflow.error?.message
         if (message) toast[workflow.status === 'completed' ? 'success' : 'error'](message, { id: workflow.id })
         return
       }
       if (workflow.status === 'running') { refreshLater(workflow); return }
+      if (workflow.cancellationRequestedAt) return
       const command = workflow.canRunBrowserCommands ? workflow.pendingCommands?.[0] : null
       if (command?.claimExpiresAt && new Date(command.claimExpiresAt) > new Date()) {
         update(workflow.id, { browserProgress: 'A browser tab claimed this PDF download.' })
         refreshLater(workflow, 2000)
         return
       }
-      const key = command ? commandKey(workflow, command) : workflow.continuationPending ? `${workflow.id}:continue` : null
+      const key = command ? commandKey(workflow, command) : workflow.continuationPending ? `${workflow.id}:${workflow.planVersion}:${workflow.metrics?.resumeCount || 0}:continue` : null
       if (!key || seen.has(key)) return
       seen.add(key)
       if (seen.size > 100) seen.delete(seen.values().next().value)
@@ -115,7 +117,7 @@ export function useWorkflowCommands() {
         clearTimeout(scheduledPoll)
         scheduledPoll = undefined
       }
-      if (running && state.workflow?.id !== running.workflowId) running.operation.abort()
+      if (running && (state.workflow?.id !== running.workflowId || state.workflow?.cancellationRequestedAt)) running.operation.abort()
       if (state.browserRetry !== previous.browserRetry) {
         seen.clear()
         trackingSince = Date.now()

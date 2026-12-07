@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
+import WorkflowDetails from '../components/intent/WorkflowDetails.jsx'
 import WorkflowPanel from '../components/intent/WorkflowPanel.jsx'
 import { useAuthStore } from '../stores/authStore.js'
 import { useWorkflowStore } from '../stores/workflowStore.js'
 import { useWorkspaceObservation } from '../hooks/useWorkspaceState.js'
-import { fetchWorkflows, fetchWorkflow, confirmWorkflow, executeWorkflow, cancelWorkflow } from '../services/workflow.service.js'
+import { fetchWorkflows, fetchWorkflow, confirmWorkflow, executeWorkflow, cancelWorkflow, clarifyWorkflow, resumeWorkflow } from '../services/workflow.service.js'
 import { getApiError } from '../services/api.js'
 import { formatDateTime, statusLabel } from '../utils/formatters.js'
 
-const filters = ['pending', 'running', 'awaiting_confirmation', 'awaiting_client', 'completed', 'partially_completed', 'failed', 'uncertain', 'cancelled']
+const filters = ['pending', 'running', 'awaiting_clarification', 'awaiting_confirmation', 'awaiting_client', 'completed', 'partially_completed', 'failed', 'uncertain', 'cancelled']
 const buttonClass = 'rounded-md border border-[var(--border)] px-3 py-2 text-xs disabled:opacity-50'
 
 export default function Workflows() {
@@ -29,7 +30,9 @@ function WorkflowHistory() {
   const [detailError, setDetailError] = useState(null)
   const [busy, setBusy] = useState(false)
   const actions = useRef(null)
-  const detail = loadedDetail?.id === workflowId ? loadedDetail : null
+  const tracked = useWorkflowStore((state) => state.workflow)
+  const loaded = loadedDetail?.id === workflowId ? loadedDetail : null
+  const detail = tracked?.id === workflowId && (!loaded || new Date(tracked.updatedAt) > new Date(loaded.updatedAt)) ? tracked : loaded
   useWorkspaceObservation('/workflows', { data: Boolean(data), error })
 
   function updateSearch(changes) {
@@ -156,12 +159,15 @@ function WorkflowHistory() {
             <h2 id="workflow-detail-title" className="text-lg font-semibold">{detail?.originalIntent || 'Workflow details'}</h2>
             <button type="button" onClick={() => openWorkflow(null)} className={buttonClass}>Close</button>
           </div>
-          {detail ? <WorkflowPanel workflow={detail} busy={busy} error={detailError}
+          {detail ? <WorkflowPanel key={detail.id} workflow={detail} busy={busy} error={detailError}
             onRefresh={() => perform((item, signal) => fetchWorkflow(item.id, signal))}
             onExecute={() => perform((item, signal) => executeWorkflow(item.id, item.planVersion, signal), true)}
             onCancel={() => perform((item, signal) => cancelWorkflow(item.id, signal))}
+            onClarify={(answer) => perform((item, signal) => clarifyWorkflow(item.id, { clarificationId: item.clarification.id, planVersion: item.planVersion, answer }, signal), true)}
+            onResume={(refreshConfirmation) => perform((item, signal) => resumeWorkflow(item.id, { planVersion: item.planVersion, refreshConfirmation }, signal), true)}
             onConfirm={(decision) => perform((item, signal) => confirmWorkflow(item.id, { confirmationId: item.confirmation.id, planVersion: item.planVersion, decision }, signal))}
           /> : detailError ? <p role="alert" className="text-sm text-red-500">{detailError.message}</p> : <p role="status" className="text-sm">Loading workflow…</p>}
+          {detail && <WorkflowDetails key={detail.id} workflow={detail} />}
           {detail?.canRunBrowserCommands && <button type="button" className={`mt-3 ${buttonClass}`} onClick={() => useWorkflowStore.getState().track(detail)}>Resume browser steps</button>}
         </aside>
       </div>}

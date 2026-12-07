@@ -1,0 +1,71 @@
+import crypto from 'node:crypto'
+import AppError from '../utils/AppError.js'
+import { parseLocalIntent } from './localIntentParser.js'
+import { semanticValidateIntent } from './intentValidator.js'
+
+const stockOperation = /\b(increase|decrease|set)\b/i
+const stockQuantity = /\b(?:by|to)\s+(\d+)\b/i
+const skuText = /\bSKU\s+([A-Z\d]+[-_][A-Z\d._/-]+)|\b(SKU[-_][A-Z\d][A-Z\d._/-]*)/i
+const compound = /\b(?:and|then|before|after)\s+(?:open|show|list|find|generate|create|increase|decrease|set|update|cancel|compare|analy[sz]e)\b/i
+const fail = (message) => { throw new AppError(400, 'CLARIFICATION_ANSWER_INVALID', message) }
+
+export function clarificationRecord(question, original, version) {
+  const missing = question?.missingFields ?? []
+  let kind = 'unsupported'
+  if (!compound.test(original)) {
+    if (/\bstock\b/i.test(original) && missing.some((field) => ['productReference', 'operation', 'quantity'].includes(field))) kind = 'stock'
+    if (missing.includes('orderReference')) kind = 'order'
+    if (missing.includes('reportType')) kind = 'report'
+  }
+  return {
+    id: crypto.randomUUID(), kind, question: question?.question ?? 'What should this workflow do?',
+    missingFields: missing, status: 'pending', planVersion: version,
+    expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
+    answerHint: { stock: 'Enter a SKU, such as SKU IF-OFF-0004, and include any requested quantity.', order: 'Enter the order number, such as IFO-000001.', report: 'Choose sales, failed orders, inventory, or low stock.', unsupported: 'This question requires a newly phrased objective.' }[kind],
+  }
+}
+
+export function applyClarification(workflow, answer, auth) {
+  const original = workflow.originalIntent
+  const { kind } = workflow.clarification
+  const context = workflow.contextSnapshot
+  let parsed
+  if (kind === 'stock') {
+    const oldOperation = original.match(stockOperation)?.[1]?.toLowerCase()
+    const oldQuantity = original.match(stockQuantity)?.[1] ?? original.match(/\b(\d+)\s+units?\b/i)?.[1]
+    const oldSku = original.match(skuText)?.slice(1).find(Boolean)?.toUpperCase()
+    const text = answer.trim().replace(/[.!]$/, '')
+    const full = text.match(/^(?:(increase|decrease|set)\s+(?:(?:the\s+)?stock\s+(?:of\s+)?)?)?(?:SKU\s+)?([A-Z\d]+[-_][A-Z\d._/-]+)(?:\s+(?:by|to)\s+(\d+)(?:\s+units?)?)?$/i)
+    const amountOnly = text.match(/^(?:by\s+|to\s+)?(\d+)(?:\s+units?)?$/i)
+    if (!full && !amountOnly) fail('Provide only the requested SKU, stock operation or quantity.')
+    const suppliedOperation = full?.[1]?.toLowerCase()
+    const suppliedSku = full?.[2]?.toUpperCase()
+    const suppliedQuantity = full?.[3] ?? amountOnly?.[1]
+    if ((oldOperation && suppliedOperation && oldOperation !== suppliedOperation) ||
+        (oldQuantity && suppliedQuantity && Number(oldQuantity) !== Number(suppliedQuantity)) ||
+        (oldSku && suppliedSku && oldSku !== suppliedSku)) {
+      fail('The answer changes a detail already specified. Submit a new objective for a different change.')
+    }
+    const operation = oldOperation ?? suppliedOperation
+    const sku = oldSku ?? suppliedSku
+    const quantity = Number(oldQuantity ?? suppliedQuantity)
+    if (!operation || !sku || !Number.isSafeInteger(quantity) || quantity < (operation === 'set' ? 0 : 1) || quantity > 1_000_000) {
+      fail('Provide the stock operation, exact SKU and a valid whole-unit quantity.')
+    }
+    parsed = { schemaVersion: 1, status: 'understood', goals: [{ type: 'update_stock', parameters: { operation, sku, quantity } }] }
+  } else if (kind === 'order') {
+    const orderNumber = answer.trim().match(/^(?:(?:the )?order\s+)?((?:IFO|IF-ORD|ORD)-[A-Z\d_-]+)[.!]?$/i)?.[1]?.toUpperCase()
+    if (!orderNumber) fail('Provide the order number shown in Orders.')
+    const effective = /\bwhy\b/i.test(original) && !/\b(?:cancel|update|change|set)\b/i.test(original)
+      ? `Open order ${orderNumber}` : original.replace(/\b(?:(?:my|the) (?:last|latest|most recent)|this|current|selected|the) order\b/i, `order ${orderNumber}`)
+    parsed = parseLocalIntent(effective, context, workflow.referenceTime)
+  } else if (kind === 'report') {
+    const type = answer.trim().toLowerCase().replace(/\s+report[.!]?$/, '')
+    if (!['sales', 'failed orders', 'inventory', 'low stock'].includes(type)) fail('Choose sales, failed orders, inventory, or low stock.')
+    parsed = parseLocalIntent(original.replace(/\breport\b/i, `${type} report`), context, workflow.referenceTime)
+  } else {
+    fail('This clarification needs a new objective in Ask IntentFlow.')
+  }
+  if (parsed.status !== 'understood' || !parsed.goals.length) fail('The answer did not identify the missing information.')
+  return { ...semanticValidateIntent(parsed, context, auth), source: 'clarification' }
+}

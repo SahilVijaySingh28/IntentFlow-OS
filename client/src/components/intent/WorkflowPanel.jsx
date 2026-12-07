@@ -1,4 +1,5 @@
-import { formatDateTime, formatNumber, statusLabel } from '../../utils/formatters.js'
+import { useState } from 'react'
+import { formatDateTime, formatNumber, formatPaise, statusLabel } from '../../utils/formatters.js'
 
 const neutralButton = 'rounded-md border border-[var(--border)] px-3 py-2 text-xs disabled:opacity-50'
 const primaryButton = 'rounded-md bg-indigo-600 px-3 py-2 text-xs font-medium text-white disabled:opacity-50'
@@ -32,6 +33,8 @@ function Confirmation({ confirmation }) {
 
 function Result({ step, data }) {
   const summary = step.resultSummary?.summary
+  const compared = data?.result?.products
+  const filters = data?.result?.filters
   const pending = step.resultSummary?.pendingCommand
   if (pending) return <p className="text-xs">Pending browser command <code>{pending.command}</code>{pending.parameters?.route && <> for {pending.parameters.route}</>}</p>
   if (step.resultSummary?.browserVerified) return <p className="text-xs text-emerald-500">{step.resultSummary.observedState?.downloadInitiated ? 'PDF download initiated' : 'Browser state verified'}</p>
@@ -39,12 +42,12 @@ function Result({ step, data }) {
   return (
     <div className="space-y-1 text-xs">
       <p className="text-emerald-500">Verified</p>
-      {summary.totalMatchingOrders != null && <p>{formatNumber(summary.totalMatchingOrders)} matching orders</p>}
+      {summary.totalMatchingOrders != null && <p>{formatNumber(summary.totalMatchingOrders)} matching orders{filters?.status && ` · ${statusLabel(filters.status)}`}{filters?.range && ` · ${statusLabel(filters.range)}`}</p>}
       {summary.totalFailed != null && <p>{formatNumber(summary.totalFailed)} failed orders out of {formatNumber(summary.totalOrders)}</p>}
       {summary.totalMatchingProducts != null && <p>{formatNumber(summary.totalMatchingProducts)} matching products</p>}
-      {summary.productCount != null && <p>{summary.productCount} products compared · highest stock {formatNumber(summary.highestStock)}</p>}
-      {summary.updatedStock != null && <p>Stock updated from {summary.previousStock} to {summary.updatedStock} units</p>}
-      {summary.reportId && <p>Report {summary.reportNumber} · {summary.recordCount} records</p>}
+      {step.actionId === 'inventory.compare' && compared && <p>{compared.map((item) => item.name).join(', ')}. Highest stock {formatNumber(summary.highestStock)}. Lowest price {formatPaise(summary.lowestPricePaise)}. {compared.filter((item) => ['low_stock', 'out_of_stock'].includes(item.stockClassification)).length} at low or zero stock.</p>}
+      {summary.updatedStock != null && <p>{summary.productName} ({summary.sku}) · stock updated from {summary.previousStock} to {summary.updatedStock} units · version {summary.recordVersion}</p>}
+      {summary.reportId && <p>Report {summary.reportNumber} · {statusLabel(summary.reportType)}{summary.range && ` · ${summary.range}`} · {summary.recordCount} records{summary.generatedAt && ` · ${formatDateTime(summary.generatedAt)}`}</p>}
       {data && (
         <details>
           <summary className="cursor-pointer text-[var(--text-muted)]">View verified result</summary>
@@ -55,8 +58,10 @@ function Result({ step, data }) {
   )
 }
 
-export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExecute, onCancel, onRefresh }) {
-  const { plan, metrics } = workflow
+export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExecute, onCancel, onRefresh, onClarify, onResume }) {
+  const { plan, metrics, clarification } = workflow
+  const [answer, setAnswer] = useState('')
+  const refreshRequired = workflow.refreshConfirmation || ['CONFIRMATION_EXPIRED', 'CONFIRMATION_STATE_CHANGED'].includes(error?.code)
   return (
     <section aria-label="Workflow plan" className="space-y-3 rounded-md border border-[var(--border)] bg-[var(--surface)] p-3">
       <header className="flex flex-wrap justify-between gap-2">
@@ -70,6 +75,15 @@ export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExec
       </header>
       {workflow.status === 'awaiting_client' && <p className="text-xs text-[var(--text-muted)]">Waiting for the browser to verify the requested workspace.</p>}
       {workflow.auditIncomplete && <p role="alert" className="text-xs text-amber-500">Some audit events could not be stored.</p>}
+      {workflow.cancellationRequestedAt && workflow.status === 'running' && <p role="status" className="text-xs">Cancellation requested. Waiting for the current action to finish.</p>}
+      {workflow.status === 'awaiting_clarification' && clarification && <div className="space-y-2 rounded-md border border-[var(--border)] p-3">
+        <h4 className="text-sm font-medium">{clarification.question}</h4>
+        <p className="text-xs text-[var(--text-muted)]">{clarification.answerHint}</p>
+        {workflow.canClarify && clarification.kind !== 'unsupported' && <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); if (answer.trim()) onClarify(answer.trim()) }}>
+          <input aria-label="Clarification answer" value={answer} onChange={(event) => setAnswer(event.target.value)} maxLength={240} className="min-w-40 flex-1 rounded-md border border-[var(--border)] bg-[var(--card)] px-2 text-sm" />
+          <button type="submit" className={primaryButton} disabled={busy || !answer.trim()}>Continue workflow</button>
+        </form>}
+      </div>}
       <Confirmation confirmation={workflow.confirmation} />
       <ol className="space-y-2">
         {plan.map((step, index) => (
@@ -79,6 +93,8 @@ export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExec
               {step.dependsOn?.length > 0 && ` · requires ${step.dependsOn.map((id) => `step ${plan.findIndex((item) => item.stepId === id) + 1}`).join(', ')}`}
             </p>
             {step.requiredPermissions?.length > 0 && <p className="text-xs text-[var(--text-muted)]">{step.requiredPermissions.join(', ')}</p>}
+            {step.nextRetryAt && <p className="text-xs">Retry scheduled for {formatDateTime(step.nextRetryAt)}</p>}
+            {step.attempts > 1 && <p className="text-xs">{step.attempts} attempts</p>}
             {step.error && <p className="text-xs text-red-500">{step.error.message}</p>}
             {step.status === 'uncertain' && step.writeAttempt && <pre className="overflow-auto text-xs">{JSON.stringify(step.writeAttempt, null, 2)}</pre>}
             <Result step={step} data={workflow.stepResults?.[step.stepId]} />
@@ -89,13 +105,14 @@ export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExec
       <div className="flex flex-wrap justify-end gap-2">
         {(error || workflow.status === 'running') && <button type="button" disabled={busy} className={neutralButton} onClick={onRefresh}>Refresh workflow</button>}
         {workflow.canCancel && <button type="button" disabled={busy} className={neutralButton} onClick={onCancel}>Cancel workflow</button>}
-        {workflow.canConfirm && (
+        {(workflow.canResume || refreshRequired && error && ['CONFIRMATION_EXPIRED', 'CONFIRMATION_STATE_CHANGED'].includes(error.code)) && <button type="button" className={primaryButton} disabled={busy} onClick={() => onResume(refreshRequired)}>{refreshRequired ? 'Refresh confirmation' : 'Resume workflow'}</button>}
+        {workflow.canConfirm && !refreshRequired && (
           <>
             <button type="button" disabled={busy} className={neutralButton} onClick={() => onConfirm('reject')}>Reject</button>
             <button type="button" disabled={busy} className={primaryButton} onClick={() => onConfirm('approve')}>Approve change</button>
           </>
         )}
-        {workflow.canExecute && <button type="button" disabled={busy} className={primaryButton} onClick={onExecute}>{workflow.confirmation?.status === 'approved' ? 'Execute approved change' : 'Execute workflow'}</button>}
+        {workflow.canExecute && !refreshRequired && <button type="button" disabled={busy} className={primaryButton} onClick={onExecute}>{workflow.confirmation?.status === 'approved' ? 'Execute approved change' : 'Execute workflow'}</button>}
         {busy && <span role="status" className="py-2 text-xs text-[var(--text-muted)]">Working…</span>}
       </div>
     </section>

@@ -1,5 +1,7 @@
 # Frontend workflow execution
 
+Step 13 runs safe objectives from **Run objective**. **Preview plan** retains an explicit execution step. The existing authenticated browser runner continues work after the palette closes. See [workflow recovery](workflow-recovery.md) and [current Chrome verification](interaction-efficiency.md).
+
 ## Context and navigation
 
 Ask IntentFlow captures the current React Router location, canonical filters and the current workspace's rendered detail and comparison state. Inventory selections use the existing selection store. Orders keeps its selection in the Orders workspace. A context snapshot contains record IDs, supported filter values and a reference to the latest generated report from the current tracked workflow. The server still validates every ID and protects the corresponding business APIs. Gemini receives a smaller context summary with selection counts and reference availability.

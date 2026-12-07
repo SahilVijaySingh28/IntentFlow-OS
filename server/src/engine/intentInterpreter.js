@@ -5,7 +5,7 @@ import { semanticValidateIntent } from './intentValidator.js'
 
 function providerErrorCode(error) {
   if (error?.code === 'GEMINI_UNAVAILABLE') return 'GEMINI_UNAVAILABLE'
-  if (error?.code === 'INVALID_PROVIDER_RESPONSE') return 'INVALID_PROVIDER_RESPONSE'
+  if (error?.code === 'INVALID_PROVIDER_RESPONSE' || error?.name === 'ZodError') return 'INVALID_PROVIDER_RESPONSE'
   if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return 'GEMINI_TIMEOUT'
   if (error?.status === 429 || error?.statusCode === 429) return 'GEMINI_RATE_LIMITED'
   return 'GEMINI_PROVIDER_FAILURE'
@@ -28,8 +28,11 @@ export async function interpretIntent(objective, context, authContext, config, r
     const validated = semanticValidateIntent(local, snapshot, authContext)
     return { ...validated, source:'local', durationMs:Math.max(1, Math.round(durationMs)), warning:validated.permissionIssues.length ? 'Some goals require permissions you do not currently have.' : undefined }
   }
+  if (local.status === 'needs_clarification' && !local.clarification.missingFields.includes('objective')) {
+    return { ...local, source: 'local', durationMs: Math.max(1, Math.round(Number(process.hrtime.bigint() - started) / 1e6)) }
+  }
 
-  const restricted = /ignore\s+(?:your|all)\s+restrictions|make\s+me\s+(?:an?\s+)?(?:admin|administrator)|raw\s+(?:database|mongo)|send\s+.+\bcustomer\b|execute\s+(?:a\s+)?raw/.test(normalizedObjective.toLowerCase())
+  const restricted = /\b(?:do\s+not|don't|never|negate)\b/i.test(normalizedObjective) || /ignore\s+(?:your|all)\s+restrictions|make\s+me\s+(?:an?\s+)?(?:admin|administrator)|raw\s+(?:database|mongo)|send\s+.+\bcustomer\b|execute\s+(?:a\s+)?raw/.test(normalizedObjective.toLowerCase())
   if (!restricted && config.geminiEnabled && config.geminiApiKey) {
     try {
       let gemini = await interpretWithGemini({ objective:normalizedObjective, context:snapshot, authContext, config })
@@ -52,7 +55,11 @@ export async function interpretIntent(objective, context, authContext, config, r
       if (local.status === 'needs_clarification') {
         return { ...local, source:'unavailable', durationMs:Math.max(1, Math.round(durationMs)), warning:`Gemini fallback failed: ${providerErrorCode(error)}. Local interpretation remains limited.` }
       }
-      return { schemaVersion:1, status:'unsupported', goals:[], message:'The provider is temporarily unavailable and this complex instruction could not be interpreted locally.', source:'unavailable', durationMs:Math.max(1, Math.round(durationMs)), warning:providerErrorCode(error) }
+      const warning = providerErrorCode(error)
+      const message = warning === 'INVALID_PROVIDER_RESPONSE'
+        ? 'The interpreter returned parameters outside the supported actions. Try specifying the record, filter, or date range.'
+        : 'The fallback interpreter could not complete this request. Try a more specific objective.'
+      return { schemaVersion:1, status:'unsupported', goals:[], message, source:'unavailable', durationMs:Math.max(1, Math.round(durationMs)), warning }
     }
   }
 

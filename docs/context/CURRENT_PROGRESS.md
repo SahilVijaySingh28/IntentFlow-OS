@@ -2,11 +2,10 @@
 
 ## Status Snapshot
 
-- **Completed scope:** Steps 6, 7, 8, 9, 10 and 11.
-- **Current implementation:** Authenticated shell, database dashboard analytics, order management, inventory/product comparison, reports/PDF export and read-only hybrid intent interpretation with a trusted action registry.
-- **Next planned milestone:** React Router/Zustand frontend command execution and browser-state verification.
-- **Future boundary:** Customer CRUD, browser command execution/acknowledgment, advanced recovery and realtime behavior remain pending. Step 11 workflow planning/execution infrastructure is implemented.
-- **Verification freshness:** Historical Step 6/7 results are retained below; latest backend/frontend checkpoints and live API checks in this handoff are dated Dec 6, 2026. Development servers may require restarting after environment changes.
+- **Completed scope** · Steps 6 through 13.
+- **Current implementation** · Authenticated workspaces, operational views, analytics, reports, trusted workflow planning, browser verification, adaptive execution and recovery, and persisted Action History.
+- **Current boundary** · Recovery runs in the API and browser. Customer CRUD and realtime infrastructure are outside this milestone.
+- **Verification** · See the [Chrome benchmark and verification record](../interaction-efficiency.md) and [recovery behavior](../workflow-recovery.md). Earlier checkpoint notes follow.
 
 ## Implemented So Far
 
@@ -34,8 +33,8 @@
 - Login, optional registration, protected route behavior, session restoration, logout, profile, and profile refresh.
 - Axios bearer-token/error handling and Zustand auth/UI stores.
 - Responsive shell, grouped permission-aware navigation/sidebar, header/account menu, theme choice, system status surfaces, and toast support.
-- Intent command palette foundation supports keyboard opening/closing and examples but does not execute requests.
-- Dashboard and Orders destinations are implemented. Inventory, customer, report, workflow and action-history destinations remain development-stage shells.
+- Ask IntentFlow supports keyboard opening and closing, automatic execution of authorized objectives, and an optional preview for individual requests.
+- Dashboard, Orders, Inventory, Reports, Workflows and Action History are implemented. Customer management remains a placeholder.
 
 ## Step 7, Step 8 and Step 9 Change Record
 

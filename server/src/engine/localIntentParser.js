@@ -109,6 +109,10 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   }
 
   const orderNumber = text.match(/\b(?:IFO|IF-ORD|ORD)-[\w-]+/i)?.[0].toUpperCase()
+  if (!orderNumber && /\b(?:my|the) (?:last|latest|most recent) order\b/.test(normalized) && !/\b(?:show|list) (?:all|recent)\b/.test(normalized)) {
+    return interpretedIntentSchema.parse({ schemaVersion:1, status:'needs_clarification', goals:[],
+      clarification:{ question:'Which order do you mean? Enter its order number so I can show its recorded status and failure reason.', missingFields:['orderReference'] } })
+  }
   const singleOrder = /\b(?:this|current|selected) order\b/.test(normalized) && /\b(show|open|inspect|find)\b/.test(normalized)
   if (!section && !singleOrder && /\b(?:show|find|list|inspect|display)\b.*\borders?\b|\bshow failures\b.*\bcurrent filters\b/.test(normalized) && !orderNumber) {
     const supported = ['status', 'failureCode', 'range', 'startDate', 'endDate', 'asOf', 'paymentStatus', 'search', 'customerId', 'productId', 'sortBy', 'sortOrder']

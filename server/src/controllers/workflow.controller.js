@@ -23,3 +23,33 @@ export async function claimBrowserStep(request, response, next) {
     response.set('Cache-Control', 'no-store').json({ success: true, data: { claim } })
   } catch (error) { next(error) }
 }
+
+export async function startWorkflow(request, response, next) {
+  try {
+    const data = await workflowService.planWorkflowRequest(request.body, request.auth, request.app.locals.geminiConfig || {}, {
+      auto: true, preview: request.body.preview === true,
+    })
+    response.set('Cache-Control', 'no-store').status(201).json({ success: true, data })
+  } catch (error) { next(error) }
+}
+
+export async function clarifyWorkflow(request, response, next) {
+  try {
+    const workflow = await workflowService.clarifyWorkflow(request.params.id, request.body, request.auth)
+    response.set('Cache-Control', 'no-store').json({ success: true, data: { workflow } })
+  } catch (error) { next(error) }
+}
+
+export async function resumeWorkflow(request, response, next) {
+  try {
+    const workflow = await workflowService.resumeWorkflow(request.params.id, request.body, request.auth)
+    response.set('Cache-Control', 'no-store').json({ success: true, data: { workflow } })
+  } catch (error) { next(error) }
+}
+
+export async function reconcileWorkflow(request, response, next) {
+  try {
+    const reconciliation = await workflowService.reconcileWorkflowOutcome(request.params.id, request.auth)
+    response.set('Cache-Control', 'no-store').json({ success: true, data: { reconciliation } })
+  } catch (error) { next(error) }
+}

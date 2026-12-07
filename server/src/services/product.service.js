@@ -173,7 +173,7 @@ async function recordStockAudit(authContext, product, input, previousStock, resu
       status,
       attempt: 1,
       workflowId: authContext.workflowId && mongoose.Types.ObjectId.isValid(authContext.workflowId) ? authContext.workflowId : undefined,
-      inputSummary: { productId: String(product._id), operation: input.operation, quantity: input.quantity, reason: input.reason, previousStock },
+      inputSummary: { productId: String(product._id), operation: input.operation, quantity: input.quantity, previousStock },
       outputSummary: { resultingStock, recordVersion: product.__v || 0 },
       permissionDecision: { allowed: status !== 'denied' },
       verificationResult: { verified: status === 'completed', resultingStock },

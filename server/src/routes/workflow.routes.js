@@ -2,11 +2,15 @@ import { Router } from 'express'
 import { authenticate } from '../middleware/authenticate.js'
 import { requirePermissions } from '../middleware/authorize.js'
 import { validateRequest } from '../middleware/validate.js'
-import { workflowPlanSchema,workflowConfirmSchema,workflowExecuteSchema,workflowListQuerySchema,browserStepPath,browserClaimSchema,browserAcknowledgmentSchema } from '../validators/workflow.validators.js'
-import { planWorkflow,confirmWorkflow,executeWorkflow,getWorkflow,listWorkflow,cancelWorkflow,claimBrowserStep,acknowledgeBrowserStep } from '../controllers/workflow.controller.js'
+import { workflowPlanSchema,workflowConfirmSchema,workflowExecuteSchema,workflowListQuerySchema,browserStepPath,browserClaimSchema,browserAcknowledgmentSchema, workflowStartSchema, workflowClarifySchema, workflowResumeSchema } from '../validators/workflow.validators.js'
+import { planWorkflow,confirmWorkflow,executeWorkflow,getWorkflow,listWorkflow,cancelWorkflow,claimBrowserStep,acknowledgeBrowserStep, startWorkflow, clarifyWorkflow, resumeWorkflow, reconcileWorkflow } from '../controllers/workflow.controller.js'
 
 const router=Router()
 router.post('/plan',authenticate,requirePermissions('intents:execute'),validateRequest(workflowPlanSchema),planWorkflow)
+router.post('/start', authenticate, requirePermissions('intents:execute'), validateRequest(workflowStartSchema), startWorkflow)
+router.post('/:id/clarify', authenticate, validateRequest(workflowClarifySchema), clarifyWorkflow)
+router.post('/:id/resume', authenticate, validateRequest(workflowResumeSchema), resumeWorkflow)
+router.get('/:id/reconciliation', authenticate, reconcileWorkflow)
 router.get('/',authenticate,validateRequest(workflowListQuerySchema,'query'),listWorkflow)
 router.get('/:id',authenticate,getWorkflow)
 router.post('/:id/confirm',authenticate,validateRequest(workflowConfirmSchema),confirmWorkflow)

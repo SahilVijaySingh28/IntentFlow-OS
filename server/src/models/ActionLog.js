@@ -18,6 +18,7 @@ const actionLogSchema = new mongoose.Schema({
   attempt: { type: Number, required: true, default: 0, min: 0, validate: Number.isInteger },
   requestId: { type: String, trim: true, maxlength: 160 },
   executionId: { type: String, trim: true, maxlength: 160, index: true },
+  planVersion: { type: Number, min: 1, validate: Number.isInteger },
   inputSummary: { type: mongoose.Schema.Types.Mixed, default: {}, validate: summaryValidator },
   outputSummary: { type: mongoose.Schema.Types.Mixed, default: {}, validate: summaryValidator },
   permissionDecision: { type: mongoose.Schema.Types.Mixed, validate: summaryValidator },
@@ -33,9 +34,9 @@ actionLogSchema.pre('save', function rejectMutations() {
   }
 })
 
-actionLogSchema.index({ workflowId: 1, createdAt: -1 })
+actionLogSchema.index({ workflowId: 1, createdAt: -1, _id: -1 })
 
-actionLogSchema.index({ userId: 1, createdAt: -1 })
+actionLogSchema.index({ userId: 1, createdAt: -1, _id: -1 })
 
 actionLogSchema.index({ actionId: 1, createdAt: -1 })
 

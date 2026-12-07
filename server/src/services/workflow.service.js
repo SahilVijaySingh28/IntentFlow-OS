@@ -6,15 +6,24 @@ import { validateContextSnapshot } from '../engine/contextResolver.js'
 import { planWorkflow } from '../engine/workflowPlanner.js'
 import { validateWorkflowPlan } from '../engine/workflowValidator.js'
 import { actionPermissions, evaluateWorkflowPermissions, reloadWorkflowUser } from '../engine/permissionEngine.js'
+import { getAction } from '../engine/actionRegistry.js'
 import { checkConfirmation } from '../engine/confirmationEngine.js'
 import { executeWorkflow, PLANNER_VERSION, reconcileExpiredClaim } from '../engine/executionEngine.js'
+import { chooseExecutionMode, MAX_REPLANS, MAX_RESUMES } from '../engine/executionPolicy.js'
+import { classifyExecutionError } from '../engine/executionErrors.js'
+import { applyClarification, clarificationRecord } from '../engine/clarification.js'
 import { upgradeBrowserHandoff } from './browserWorkflow.service.js'
+import { resolveWorkflowReference } from './workflowReferences.js'
 import { stableSerialize } from '../engine/factStore.js'
 import { recordWorkflowAudit } from './audit.service.js'
 import AppError from '../utils/AppError.js'
 import { isAvailableBusinessDate, parseBusinessDate } from '../utils/dateRange.js'
+import { getProductById, getProductBySku } from './product.service.js'
+import { getOrderById } from './order.service.js'
+import Report from '../models/Report.js'
+import { buildRecoveryPlan } from '../engine/workflowRecovery.js'
 
-function workflowIdentifier(id) {
+export function workflowIdentifier(id) {
   if (!mongoose.Types.ObjectId.isValid(id)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid workflow identifier.')
   return id
 }
@@ -22,65 +31,117 @@ function workflowIdentifier(id) {
 const has = (auth, permission) => auth.permissions.includes(permission)
 const notFound = () => new AppError(404, 'WORKFLOW_NOT_FOUND', 'The requested workflow does not exist.')
 
-export async function planWorkflowRequest(input, authContext, config) {
+function preparePlan(interpreted, context, auth, referenceTime, objective) {
+  let planned
+  let policy
+  try {
+    planned = planWorkflow(interpreted, context, auth, referenceTime)
+    policy = chooseExecutionMode(planned.plan, objective)
+  } catch (error) {
+    throw new AppError(400, 'WORKFLOW_PLAN_REJECTED', error.message)
+  }
+  return { ...planned, policy, permission: evaluateWorkflowPermissions(planned.plan, auth) }
+}
+
+async function auditWorkflow(workflow, authContext, events) {
+  let incomplete = false
+  for (const event of events) {
+    const { persisted } = await recordWorkflowAudit({ authContext, workflowId: workflow._id, planVersion: workflow.planVersion, actionId: 'workflow', ...event })
+    incomplete ||= !persisted
+  }
+  if (incomplete) {
+    workflow.auditIncomplete = true
+    await Workflow.updateOne({ _id: workflow._id }, { $set: { auditIncomplete: true } })
+  }
+}
+
+async function executeAdaptive(workflow, auth) {
+  if (!workflow || workflow.status !== 'pending' || workflow.previewRequested || workflow.startedAt ||
+      !['automatic','confirmation_required'].includes(workflow.executionMode)) return workflow
+  try {
+    return await executeWorkflow(workflow._id, auth, workflow.planVersion)
+  } catch (error) {
+    if (!['WORKFLOW_EXECUTION_IN_PROGRESS','WORKFLOW_EXECUTION_ALREADY_CLOSED','WORKFLOW_CONFIRMATION_REQUIRED'].includes(error.code)) throw error
+    return Workflow.findOne({ _id: workflow._id, userId: auth.userId })
+  }
+}
+
+export async function planWorkflowRequest(input, authContext, config, { auto = false, preview = false } = {}) {
   const auth = await reloadWorkflowUser(authContext)
   const context = validateContextSnapshot(input.context)
   const pinned = context.activeFilters?.asOf
-  const referenceTime = /\bcurrent (date range|period|filters)\b/i.test(input.objective) && isAvailableBusinessDate(pinned)
+  let referenceTime = /\bcurrent (date range|period|filters)\b/i.test(input.objective) && isAvailableBusinessDate(pinned)
     ? parseBusinessDate(pinned).start : new Date()
   const inputHash = stableSerialize({ objective: input.objective, context })
   const idempotencyKey = input.idempotencyKey
     ? `${auth.userId}:${crypto.createHash('sha256').update(input.idempotencyKey).digest('hex')}`
     : undefined
 
+  async function responseFor(workflow, status, permission) {
+    const current = auto && !preview ? await executeAdaptive(workflow, auth) : workflow
+    const detail = serializeWorkflow(current, auth)
+    return {
+      status, interpretation: current.interpretedIntent, workflow: detail,
+      executionMode: current.executionMode, metrics: current.metrics, permissionDecision: permission,
+      clarification: detail.clarification, permissionIssues: [],
+    }
+  }
+
   async function findExisting() {
+    if (!idempotencyKey) return null
     const existing = await Workflow.findOne({ idempotencyKey, userId: auth.userId })
     if (!existing) return null
     const existingHash = stableSerialize({ objective: existing.originalIntent, context: validateContextSnapshot(existing.contextSnapshot) })
     if (existingHash !== inputHash) throw new AppError(409, 'IDEMPOTENCY_KEY_CONFLICT', 'This idempotency key already identifies a different workflow input.')
-    return { status: 'existing', interpretation: existing.interpretedIntent, workflow: serializeWorkflow(existing, auth), metrics: existing.metrics }
+    return responseFor(existing, 'existing')
   }
 
-  if (idempotencyKey) {
-    const existing = await findExisting()
-    if (existing) return existing
-  }
-  await recordWorkflowAudit({ authContext: auth, actionId: 'workflow', eventType: 'intent_received', status: 'started', inputSummary: { objectiveLength: input.objective.length } })
-  const interpreted = await interpretIntent(input.objective, context, auth, config, referenceTime)
-  await recordWorkflowAudit({
-    authContext: auth, actionId: 'workflow', eventType: 'intent_interpreted', status: 'completed',
-    outputSummary: { source: interpreted.source, status: interpreted.status, goalCount: interpreted.goals?.length || 0 },
-  })
+  const previous = await findExisting()
+  if (previous) return previous
+  const interpretationStart = performance.now()
+  const reference = await resolveWorkflowReference(input.objective, context, auth)
+  if (reference?.scopeReference) referenceTime = reference.scopeReference
+  const interpreted = reference ? Object.fromEntries(Object.entries(reference).filter(([key]) => key !== 'scopeReference'))
+    : await interpretIntent(input.objective, context, auth, config, referenceTime)
+  const interpretationDurationMs = Math.max(1, Math.round(performance.now() - interpretationStart))
+  const intentEvents = [
+    { eventType: 'intent_received', status: 'started', inputSummary: { objectiveLength: input.objective.length } },
+    { eventType: 'intent_interpreted', status: 'completed', durationMs: interpretationDurationMs,
+      outputSummary: { source: interpreted.source, status: interpreted.status, goalCount: interpreted.goals?.length || 0 } },
+  ]
 
-  if (interpreted.status !== 'understood') {
-    if (interpreted.status === 'needs_clarification') await recordWorkflowAudit({ authContext: auth, actionId: 'workflow', eventType: 'clarification_requested', status: 'started' })
-    return { status: interpreted.status, interpretation: interpreted, workflow: null, clarification: interpreted.clarification, message: interpreted.message }
+  if (interpreted.status === 'unsupported') {
+    await Promise.all(intentEvents.map((event) => recordWorkflowAudit({ authContext: auth, actionId: 'workflow', ...event })))
+    return { status: 'unsupported', executionMode: 'restricted', interpretation: interpreted, workflow: null, message: interpreted.message }
   }
 
-  let planned
-  try {
-    planned = planWorkflow(interpreted, context, auth, referenceTime)
-    validateWorkflowPlan(planned.plan)
-  } catch (error) {
-    throw new AppError(400, 'WORKFLOW_PLAN_REJECTED', error.message)
-  }
-  const permission = evaluateWorkflowPermissions(planned.plan, auth)
-  if (!permission.allowed) {
-    await recordWorkflowAudit({ authContext: auth, actionId: 'workflow', eventType: 'permission_denied', status: 'denied', permissionDecision: permission })
+  const planned = interpreted.status === 'understood'
+    ? preparePlan(interpreted, context, auth, referenceTime, input.objective) : null
+  const permission = planned?.permission
+  if (planned && (!permission.allowed || planned.policy.mode === 'restricted')) {
+    const event = {
+      eventType: 'permission_denied', status: 'denied', permissionDecision: permission.allowed ? { allowed: false, reason: 'execution_policy' } : permission,
+    }
+    await Promise.all([...intentEvents, event].map((entry) => recordWorkflowAudit({ authContext: auth, actionId: 'workflow', ...entry })))
     return {
-      status: 'permission_denied', interpretation: interpreted, workflow: null, permissionDecision: permission,
+      status: permission.allowed ? 'restricted' : 'permission_denied', executionMode: 'restricted', interpretation: interpreted, workflow: null,
+      message: planned.policy.message, permissionDecision: permission,
       permissionIssues: permission.decisions.filter((decision) => !decision.allowed)
         .map((decision) => ({ goalType: decision.actionId, missingPermissions: decision.missingPermissions })),
     }
   }
-
+  const clarification = planned ? undefined : clarificationRecord(interpreted.clarification, input.objective, 1)
+  const status = clarification ? 'needs_clarification' : 'planned'
   let workflow
   try {
     workflow = await Workflow.create({
       userId: auth.userId, originalIntent: input.objective, interpretedIntent: interpreted, contextSnapshot: context,
-      status: 'pending', plan: planned.plan, totalSteps: planned.plan.length, currentStepId: planned.plan[0].stepId,
+      status: clarification ? 'awaiting_clarification' : 'pending',
+      previewRequested: !auto || preview,
+      executionMode: clarification ? 'clarification_required' : planned.policy.mode, clarification,
+      plan: planned?.plan ?? [], totalSteps: planned?.plan.length ?? 0, currentStepId: planned?.plan[0]?.stepId,
       plannerVersion: PLANNER_VERSION, planVersion: 1, referenceTime, idempotencyKey,
-      metrics: { ...planned.metrics, executedActionCount: 0, retryCount: 0 },
+      metrics: { ...planned?.metrics, interpretationDurationMs, executedActionCount: 0, retryCount: 0 },
     })
   } catch (error) {
     if (error.code === 11000 && idempotencyKey) {
@@ -89,22 +150,66 @@ export async function planWorkflowRequest(input, authContext, config) {
     }
     throw error
   }
-  const planningAudit = await recordWorkflowAudit({
-    authContext: auth, workflowId: workflow._id, actionId: 'workflow', eventType: 'workflow_planned', status: 'completed',
-    durationMs: planned.metrics.planningDurationMs, outputSummary: planned.metrics,
-  })
-  const permissionAudit = await recordWorkflowAudit({
-    authContext: auth, workflowId: workflow._id, actionId: 'workflow', eventType: 'permission_allowed', status: 'completed', permissionDecision: permission,
-  })
-  if (!planningAudit.persisted || !permissionAudit.persisted) await Workflow.updateOne({ _id: workflow._id }, { $set: { auditIncomplete: true } })
-  return { status: 'planned', interpretation: interpreted, workflow: serializeWorkflow(workflow, auth), permissionDecision: permission, metrics: planned.metrics, permissionIssues: [] }
+  const events = clarification ? [{ eventType: 'clarification_requested', status: 'started' }] : [
+    { eventType: 'workflow_planned', status: 'completed', durationMs: planned.metrics.planningDurationMs, outputSummary: planned.metrics },
+    { eventType: 'permission_allowed', status: 'completed', permissionDecision: permission },
+    ...(planned.metrics.reusedFacts ? [{ eventType: 'workflow_optimized', status: 'completed', outputSummary: { reusedFacts: planned.metrics.reusedFacts } }] : []),
+  ]
+  await auditWorkflow(workflow, auth, [...intentEvents, ...events])
+  return responseFor(workflow, status, permission)
+}
+
+export async function clarifyWorkflow(workflowId, input, authContext) {
+  const auth = await reloadWorkflowUser(authContext)
+  const query = { _id: workflowIdentifier(workflowId), userId: auth.userId }
+  const workflow = await Workflow.findOne(query)
+  if (!workflow) throw notFound()
+  const active = workflow.clarification
+  const answerHash = crypto.createHash('sha256').update(input.answer).digest('hex')
+  if (active?.id === input.clarificationId && active.status === 'answered' && active.planVersion === input.planVersion && active.answerHash === answerHash) {
+    return serializeWorkflow(workflow, auth)
+  }
+  if (workflow.status !== 'awaiting_clarification' || workflow.planVersion !== input.planVersion ||
+      active?.id !== input.clarificationId || active.status !== 'pending') {
+    throw new AppError(409, 'CLARIFICATION_INVALID', 'That clarification is no longer active.')
+  }
+  if (new Date(active.expiresAt) <= new Date()) throw new AppError(409, 'CLARIFICATION_EXPIRED', 'That clarification has expired. Submit the objective again.')
+  const interpreted = applyClarification(workflow, input.answer, auth)
+  const planned = preparePlan(interpreted, workflow.contextSnapshot, auth, workflow.referenceTime, workflow.originalIntent)
+  if (!planned.permission.allowed || planned.policy.mode === 'restricted') {
+    await auditWorkflow(workflow, auth, [{ eventType: 'permission_denied', status: 'denied', permissionDecision: planned.permission }])
+    throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The current account cannot perform the clarified workflow.')
+  }
+  const stock = interpreted.goals.find((goal) => goal.type === 'update_stock')
+  if (stock?.parameters.sku) await getProductBySku(stock.parameters.sku, auth)
+  const { plan, metrics } = planned
+  const updated = await Workflow.findOneAndUpdate({
+    ...query, __v: workflow.__v, planVersion: input.planVersion, status: 'awaiting_clarification',
+    'clarification.id': input.clarificationId, 'clarification.expiresAt': { $gt: new Date().toISOString() },
+  }, {
+    $set: { plan, interpretedIntent: interpreted, status: 'pending', executionMode: planned.policy.mode, currentStepId: plan[0].stepId,
+      totalSteps: plan.length, clarification: { ...active, status: 'answered', answerHash },
+      metrics: { ...workflow.toObject().metrics, ...metrics }, continuationPending: !workflow.previewRequested },
+    $inc: { __v: 1, planVersion: 1 },
+  }, { returnDocument: 'after', runValidators: true })
+  if (!updated) {
+    const latest = await Workflow.findOne(query)
+    if (latest?.clarification?.answerHash === answerHash && latest.clarification.id === input.clarificationId) return serializeWorkflow(latest, auth)
+    throw new AppError(409, 'CLARIFICATION_INVALID', 'That clarification changed while processing the answer.')
+  }
+  await auditWorkflow(updated, auth, [
+    { eventType: 'clarification_received', status: 'completed' },
+    { eventType: 'workflow_planned', status: 'completed', outputSummary: metrics },
+    { eventType: 'permission_allowed', status: 'completed', permissionDecision: planned.permission },
+  ])
+  return serializeWorkflow(await executeAdaptive(updated, auth), auth)
 }
 
 export function serializeWorkflow(workflow, auth, summaryOnly = false) {
   const response = {
     id: String(workflow._id), status: workflow.status, originalIntent: workflow.originalIntent,
     totalSteps: workflow.totalSteps, completedSteps: workflow.completedSteps, failedSteps: workflow.failedSteps,
-    createdAt: workflow.createdAt, startedAt: workflow.startedAt || null, completedAt: workflow.completedAt || null,
+    createdAt: workflow.createdAt, updatedAt: workflow.updatedAt, startedAt: workflow.startedAt || null, completedAt: workflow.completedAt || null,
     metrics: workflow.metrics || {}, canCancel: canCancel(workflow, auth),
   }
   if (summaryOnly) return response
@@ -112,14 +217,23 @@ export function serializeWorkflow(workflow, auth, summaryOnly = false) {
   const current = workflow.plannerVersion === PLANNER_VERSION
   const permission = current && evaluateWorkflowPermissions(workflow.plan, auth).allowed
   const visible = current && permission
+  const refreshConfirmation = needsFreshConfirmation(workflow)
+  const clarification = workflow.clarification
+  const { answerHash: _answerHash, ...publicClarification } = clarification || {}
+  const recoveryAvailable = refreshConfirmation || ['retry_read', 'retry_browser'].includes(workflow.error?.recovery)
   const confirmationCurrent = !workflow.confirmation || Date.parse(workflow.confirmation.expiresAt) > Date.now()
-  const canExecute = visible && own && workflow.status === 'pending' && confirmationCurrent
+  const canExecute = visible && own && !workflow.cancellationRequestedAt && workflow.status === 'pending' && confirmationCurrent
   return {
     ...response, planVersion: workflow.planVersion, referenceTime: workflow.referenceTime, error: workflow.error || null,
     interpretedIntent: workflow.interpretedIntent, currentStepId: workflow.currentStepId, auditIncomplete: Boolean(workflow.auditIncomplete),
-    canExecute,
-    canRunBrowserCommands: visible && own && workflow.status === 'awaiting_client',
-    continuationPending: visible && own && Boolean(workflow.continuationPending),
+    canExecute, executionMode: workflow.executionMode, cancellationRequestedAt: workflow.cancellationRequestedAt,
+    clarification: own && clarification ? publicClarification : null,
+    canClarify: own && visible && workflow.status === 'awaiting_clarification' && clarification?.status === 'pending' && Date.parse(clarification.expiresAt) > Date.now(),
+    canResume: own && visible && !workflow.cancellationRequestedAt && recoveryAvailable && (workflow.metrics?.resumeCount || 0) < MAX_RESUMES && (!refreshConfirmation || (workflow.metrics?.replanCount || 0) < MAX_REPLANS),
+    refreshConfirmation, revisions: visible ? workflow.revisions || [] : [],
+    canReconcile: own && visible && workflow.status === 'uncertain' && workflow.plan.some((step) => step.status === 'uncertain' && step.writeAttempt),
+    canRunBrowserCommands: visible && own && !workflow.cancellationRequestedAt && workflow.status === 'awaiting_client',
+    continuationPending: visible && own && !workflow.cancellationRequestedAt && Boolean(workflow.continuationPending),
     canConfirm: own && visible && confirmationCurrent && workflow.status === 'awaiting_confirmation' && workflow.confirmation?.status === 'pending',
     confirmation: visible && own && workflow.confirmation ? {
       id: workflow.confirmation.id, status: workflow.confirmation.status,
@@ -133,17 +247,18 @@ export function serializeWorkflow(workflow, auth, summaryOnly = false) {
     plan: (workflow.plan || []).map((step) => ({
       stepId: step.stepId, actionId: step.actionId, description: step.description, dependsOn: step.dependsOn,
       status: step.status, attempts: step.attempts, estimatedCost: step.estimatedCost, requiresConfirmation: step.requiresConfirmation,
+      risk: getAction(step.actionId)?.risk, nextRetryAt: step.nextRetryAt || null, durationMs: workflow.stepResults?.[step.stepId]?.durationMs,
       requiredPermissions: actionPermissions(step), mutatesState: step.mutatesState, executionTarget: step.executionTarget,
       parameters: visible ? step.parameters : undefined, resultSummary: visible ? step.resultSummary : undefined,
       writeAttempt: visible ? step.writeAttempt : undefined,
-      error: step.error || null, startedAt: step.startedAt || null, completedAt: step.completedAt || null,
+      error: visible ? step.error || null : null, startedAt: step.startedAt || null, completedAt: step.completedAt || null,
     })),
   }
 }
 
 function canCancel(workflow, auth) {
   return (has(auth, 'workflows:cancel_all') || (has(auth, 'workflows:cancel_own') && String(workflow.userId) === String(auth.userId))) &&
-    ['pending', 'awaiting_confirmation', 'awaiting_client'].includes(workflow.status)
+    !workflow.cancellationRequestedAt && ['pending', 'awaiting_clarification', 'awaiting_confirmation', 'awaiting_client', 'running'].includes(workflow.status)
 }
 
 function readScope(auth) {
@@ -187,14 +302,25 @@ export async function confirmWorkflow(workflowId, input, authContext) {
     await recordWorkflowAudit({ authContext: auth, workflowId, actionId: 'workflow', eventType: 'permission_denied', status: 'denied', permissionDecision: permission })
     throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The current account cannot approve this workflow.')
   }
-  await checkConfirmation(workflow, auth, { checkTarget: approved })
+  try {
+    await checkConfirmation(workflow, auth, { checkTarget: approved })
+  } catch (error) {
+    if (['CONFIRMATION_STATE_CHANGED', 'CONFIRMATION_EXPIRED'].includes(error.code)) {
+      const details = classifyExecutionError(error, { workflowId })
+      await Workflow.updateOne({ ...query, __v: workflow.__v, status: 'awaiting_confirmation', 'confirmation.id': input.confirmationId }, {
+        $set: { error: details, executionMode: 'recovery_required' }, $inc: { __v: 1 },
+      })
+      await auditWorkflow(workflow, auth, [{ eventType: 'confirmation_expired', status: 'failed', errorCode: error.code }])
+    }
+    throw error
+  }
   const set = approved
     ? { status: 'pending', 'confirmation.status': 'approved', 'confirmation.approvedAt': new Date().toISOString() }
     : { status: 'cancelled', 'confirmation.status': 'rejected', completedAt: new Date(), 'plan.$[unfinished].status': 'skipped' }
   const updated = await Workflow.findOneAndUpdate({
-    ...query, status: 'awaiting_confirmation', planVersion: input.planVersion,
+    ...query, __v: workflow.__v, status: 'awaiting_confirmation', planVersion: input.planVersion,
     'confirmation.id': input.confirmationId, 'confirmation.status': 'pending', 'confirmation.expiresAt': { $gt: new Date().toISOString() },
-  }, { $set: set }, {
+  }, { $set: set, $inc: { __v: 1 } }, {
     returnDocument: 'after', ...(!approved ? { arrayFilters: [{ 'unfinished.status': { $in: ['pending', 'awaiting_confirmation', 'awaiting_client'] } }] } : {}),
   })
   if (!updated) throw new AppError(409, 'CONFIRMATION_INVALID', 'This confirmation is no longer pending.')
@@ -219,16 +345,119 @@ export async function cancelWorkflow(workflowId, authContext) {
   const current = await Workflow.findOne(query)
   if (!current) throw notFound()
   if (!canCancel(current, auth)) throw new AppError(409, 'WORKFLOW_CANNOT_CANCEL', 'This account or workflow state does not allow cancellation.')
+  const requestedAt = new Date()
+  if (current.status === 'running') {
+    const workflow = await Workflow.findOneAndUpdate({ ...query, status: 'running', cancellationRequestedAt: null }, {
+      $set: { cancellationRequestedAt: requestedAt, cancellationReason: 'user_requested' },
+    }, { returnDocument: 'after' })
+    if (!workflow) throw new AppError(409, 'WORKFLOW_CANNOT_CANCEL', 'Execution changed while cancellation was requested.')
+    await auditWorkflow(workflow, auth, [{ eventType: 'cancellation_requested', status: 'started' }])
+    return serializeWorkflow(workflow, auth)
+  }
+  const exporting = current.plan.some((step) => step.status === 'awaiting_client' && step.browserClaim)
+  const cancellationError = exporting ? classifyExecutionError(new AppError(409, 'UI_EXPORT_UNCERTAIN', 'The browser may have already started the export.'), { workflowId }) : undefined
   const workflow = await Workflow.findOneAndUpdate({
-    ...query, status: { $in: ['pending', 'awaiting_confirmation', 'awaiting_client'] },
+    ...query, __v: current.__v, status: current.status,
   }, {
     $set: {
-      status: 'cancelled', completedAt: new Date(), 'plan.$[unfinished].status': 'skipped',
-      ...(current.confirmation ? { 'confirmation.status': 'cancelled' } : {}),
+      status: exporting ? 'uncertain' : 'cancelled', completedAt: requestedAt, cancellationRequestedAt: requestedAt,
+      cancellationReason: 'user_requested', 'plan.$[unfinished].status': exporting ? 'uncertain' : 'skipped',
+      ...(exporting ? { error: cancellationError, executionMode: 'recovery_required' } : {}),
+      ...(current.confirmation && current.confirmation.status !== 'consumed' ? { 'confirmation.status': 'cancelled' } : {}),
+      ...(current.clarification?.status === 'pending' ? { 'clarification.status': 'cancelled' } : {}),
     },
-    $unset: { currentStepId: 1 },
+    $unset: { currentStepId: 1, continuationPending: 1 }, $inc: { __v: 1 },
   }, { returnDocument: 'after', arrayFilters: [{ 'unfinished.status': { $in: ['pending', 'awaiting_confirmation', 'awaiting_client'] } }] })
-  if (!workflow) throw new AppError(409, 'WORKFLOW_CANNOT_CANCEL', 'Execution already claimed this workflow.')
-  await recordWorkflowAudit({ authContext: auth, workflowId, actionId: 'workflow', eventType: 'workflow_cancelled', status: 'cancelled' })
+  if (!workflow) throw new AppError(409, 'WORKFLOW_CANNOT_CANCEL', 'Execution changed while cancellation was requested.')
+  await auditWorkflow(workflow, auth, [{ eventType: exporting ? 'uncertain_mutation_detected' : 'workflow_cancelled', status: exporting ? 'failed' : 'cancelled' }])
   return serializeWorkflow(workflow, auth)
+}
+
+function needsFreshConfirmation(workflow) {
+  if (workflow.error?.recovery === 'refresh_confirmation') return true
+  return ['pending', 'awaiting_confirmation'].includes(workflow.status) &&
+    ['approved', 'pending'].includes(workflow.confirmation?.status) &&
+    Date.parse(workflow.confirmation.expiresAt) <= Date.now()
+}
+
+export async function resumeWorkflow(workflowId, input, authContext) {
+  const auth = await reloadWorkflowUser(authContext)
+  const owner = { _id: workflowIdentifier(workflowId), userId: auth.userId }
+  const stored = await Workflow.findOne(owner)
+  if (!stored) throw notFound()
+  const workflow = await reconcileExpiredClaim(stored)
+  if (input.planVersion !== workflow.planVersion) throw new AppError(409, 'PLAN_VERSION_CHANGED', 'The requested plan version has changed.')
+  const permission = evaluateWorkflowPermissions(workflow.plan, auth)
+  if (!permission.allowed || !has(auth, 'intents:execute')) {
+    await auditWorkflow(workflow, auth, [{ eventType: 'permission_denied', status: 'denied', permissionDecision: permission }])
+    throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The current account cannot continue this workflow.')
+  }
+  const refresh = needsFreshConfirmation(workflow) ||
+    (input.refreshConfirmation === true && workflow.status === 'awaiting_confirmation' && workflow.confirmation?.status === 'pending')
+  if (!['awaiting_confirmation', 'pending', 'failed', 'partially_completed'].includes(workflow.status) ||
+      workflow.plannerVersion !== PLANNER_VERSION || workflow.cancellationRequestedAt || workflow.error?.mayHaveCommitted ||
+      (!refresh && !['retry_read', 'retry_browser'].includes(workflow.error?.recovery)) ||
+      (workflow.metrics?.resumeCount || 0) >= MAX_RESUMES || (refresh && (workflow.metrics?.replanCount || 0) >= MAX_REPLANS)) {
+    throw new AppError(409, 'RECOVERY_NOT_AVAILABLE', 'Recovery is unavailable for this workflow state.')
+  }
+  const { steps, revision } = buildRecoveryPlan(workflow, auth, refresh)
+  if (!evaluateWorkflowPermissions(steps, auth).allowed) throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The current account cannot run the refreshed plan.')
+  const unset = { error: 1, completedAt: 1, currentStepId: 1, leaseUntil: 1 }
+  if (revision) unset.confirmation = 1
+  const updated = await Workflow.findOneAndUpdate({
+    ...owner, __v: workflow.__v, status: workflow.status, planVersion: input.planVersion, cancellationRequestedAt: null,
+  }, {
+    $set: {
+      plan: steps, status: 'pending', continuationPending: true, failedSteps: 0, totalSteps: steps.length,
+      executionMode: revision || steps.some((step) => step.status !== 'completed' && step.requiresConfirmation) ? 'confirmation_required' : 'automatic',
+      ...(revision ? { revisions: [...(workflow.revisions || []), revision] } : {}),
+    },
+    $unset: unset,
+    $inc: { __v: 1, 'metrics.resumeCount': 1, ...(revision ? { planVersion: 1, 'metrics.replanCount': 1 } : {}) },
+  }, { returnDocument: 'after', runValidators: true })
+  if (!updated) throw new AppError(409, 'WORKFLOW_STATE_CHANGED', 'This workflow was already updated. Reload its current status.')
+  await auditWorkflow(updated, auth, [
+    { eventType: 'recovery_started', status: 'started', errorCode: workflow.error?.code },
+    ...(revision ? [{ eventType: 'workflow_replanned', status: 'completed', outputSummary: revision }] : []),
+    { eventType: 'workflow_resumed', status: 'started', outputSummary: { preservedCompleted: workflow.completedSteps } },
+  ])
+  try {
+    return serializeWorkflow(await executeWorkflow(updated._id, auth, updated.planVersion), auth)
+  } catch (error) {
+    if (!['WORKFLOW_EXECUTION_IN_PROGRESS', 'WORKFLOW_EXECUTION_ALREADY_CLOSED'].includes(error.code)) throw error
+    return serializeWorkflow(await Workflow.findOne(owner), auth)
+  }
+}
+
+export async function reconcileWorkflowOutcome(workflowId, authContext) {
+  const auth = await reloadWorkflowUser(authContext)
+  const workflow = await Workflow.findOne({ _id: workflowIdentifier(workflowId), userId: auth.userId })
+  if (!workflow) throw notFound()
+  if (!evaluateWorkflowPermissions(workflow.plan, auth).allowed) throw new AppError(403, 'FORBIDDEN', 'The current account cannot inspect this workflow outcome.')
+  const step = workflow.plan.find((entry) => entry.status === 'uncertain' && entry.writeAttempt)
+  if (workflow.status !== 'uncertain' || !step) throw new AppError(409, 'RECOVERY_NOT_AVAILABLE', 'There is no recorded write attempt to inspect.')
+  const attempted = step.writeAttempt
+  const preview = workflow.confirmation?.preview.find((entry) => entry.stepId === step.stepId)?.preview
+  let observed
+  try {
+    if (attempted.productId) {
+      const product = await getProductById(attempted.productId, auth)
+      observed = { sku: product.sku, name: product.name, stock: product.stock, version: product.expectedVersion }
+    } else if (attempted.orderId) {
+      const order = await getOrderById(attempted.orderId, auth)
+      observed = { orderNumber: order.orderNumber, status: order.status, version: order.expectedVersion }
+    } else if (step.actionId === 'reports.generate') {
+      const reports = await Report.find({ workflowId: workflow._id, userId: auth.userId }).select('reportNumber createdAt').limit(5).lean()
+      observed = { reports: reports.map(({ reportNumber, createdAt }) => ({ reportNumber, createdAt })) }
+    }
+  } catch (error) {
+    if (!['PRODUCT_NOT_FOUND', 'ORDER_NOT_FOUND'].includes(error.code)) throw error
+    observed = { recordAvailable: false }
+  }
+  return {
+    actionId: step.actionId, attemptedAt: step.startedAt, attempted,
+    previous: preview ? { stock: preview.currentStock, status: preview.currentStatus, version: preview.recordVersion } : undefined,
+    expected: preview ? { stock: preview.proposedStock, status: preview.proposedStatus } : undefined,
+    observed, observedAt: new Date(), outcome: 'unknown',
+  }
 }

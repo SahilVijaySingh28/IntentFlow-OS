@@ -18,6 +18,7 @@ export function captureApplicationContext(location, userId, selection, workflow)
     activeProductId: pathname === '/inventory' ? active.detail?.id ?? null : null,
     activeOrderId: pathname === '/orders' ? active.detail?.id ?? null : null,
     activeReportId: pathname === '/reports' ? active.report?.id ?? null : null,
+    previousWorkflowId: workflow?.plan?.some((step) => step.status === 'completed' && step.resultSummary?.verified) ? workflow.id : null,
     recentReportId: reportStep?.resultSummary?.summary?.reportId ?? null,
     comparisonProductIds: pathname === '/inventory' && Array.isArray(active.comparison) ? active.comparison : [],
   }

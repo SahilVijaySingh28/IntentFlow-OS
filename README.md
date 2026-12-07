@@ -16,7 +16,9 @@ IntentFlow OS is an intent-based web navigation system that converts natural-lan
 
 ## Current development status
 
-Step 12 connects verified workflows to browser execution. Open Ask IntentFlow, enter an objective such as “Show failed orders from the last seven days,” then plan and execute it. IntentFlow navigates to Orders, applies the filters, waits for the matching response and records the verified browser step in history.
+Open Ask IntentFlow, enter “Show failed orders from the last seven days,” and choose **Run objective**. IntentFlow opens Orders, applies the filters, and verifies the loaded result. **Preview plan** is available when you want to review the steps first. Stock and order changes require approval. Workflow Details shows progress and recovery, and Action History lists persisted events.
+
+See [workflow recovery](docs/workflow-recovery.md), [Action History](docs/action-history.md), and [Chrome benchmarks](docs/interaction-efficiency.md).
 
 The dashboard provides protected date-range analytics, previous-period comparisons, delivered-and-paid sales, order and payment distributions, failed-order analysis, inventory snapshots, historical top products and recent orders. Inventory supports URL-backed filters, optimistic stock mutations and selected-product comparison. Reports support sales, failed-order, inventory, low-stock and product-comparison snapshots with PDF export from the Reports workspace. Local interpretation works independently of Gemini.
 
@@ -203,6 +205,11 @@ For authentication flows and permissions, see [docs/authentication-and-authoriza
 - `GET /api/reports/:id` - Retrieve an authorized report; rechecks ownership and permissions
 - `POST /api/intents/interpret` - Interpret a natural-language objective without executing business mutations; requires `intents:execute`
 - `GET /api/intents/capabilities` - Return sanitized registered action metadata; requires `intents:execute`
+- `POST /api/workflows/start` — Plan and automatically run an eligible objective, or request a preview
+- `POST /api/workflows/:id/clarify` — Answer a question on an existing workflow
+- `POST /api/workflows/:id/resume` — Resume recoverable steps or renew a stale confirmation
+- `GET /api/workflows/:id/reconciliation` — Inspect an uncertain write and the current record
+- `GET /api/audit` — List authorized persisted action events
 - `POST /api/workflows/plan` - Generate and persist a validated executable workflow; requires `intents:execute`
 - `GET /api/workflows` - List authorized workflows
 - `GET /api/workflows/:id` - Retrieve authorized workflow details

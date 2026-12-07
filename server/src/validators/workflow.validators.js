@@ -36,3 +36,17 @@ export const browserAcknowledgmentSchema = z.discriminatedUnion('status', [
   }),
 ])
 export const workflowListQuerySchema=z.object({page:z.coerce.number().int().min(1).max(100000).default(1),limit:z.coerce.number().int().min(1).max(100).default(20),status:z.enum(WORKFLOW_STATUSES).optional()}).strict()
+
+export const workflowStartSchema = workflowPlanSchema.safeExtend({
+  idempotencyKey: z.string().trim().min(1).max(160),
+  preview: z.boolean().optional(),
+})
+export const workflowClarifySchema = z.strictObject({
+  clarificationId: z.uuid(),
+  planVersion: z.number().int().positive(),
+  answer: z.string().trim().min(1).max(240),
+})
+export const workflowResumeSchema = z.strictObject({
+  planVersion: z.number().int().positive(),
+  refreshConfirmation: z.boolean().optional(),
+})

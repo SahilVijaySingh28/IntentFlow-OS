@@ -12,6 +12,7 @@ export const contextSnapshotSchema = z.object({
   activeOrderId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
   activeReportId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
   recentReportId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
+  previousWorkflowId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
   comparisonProductIds: z.array(z.string().refine((value) => mongoose.Types.ObjectId.isValid(value))).max(5).default([]),
 }).strict()
 

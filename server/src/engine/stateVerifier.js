@@ -61,7 +61,7 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
       break
     case 'orders.get':
       requireMatch(parameters.orderId ? parameters.orderId === value.id : parameters.orderNumber === value.orderNumber)
-      summary = { id: value.id, orderNumber: value.orderNumber, status: value.status, expectedVersion: value.expectedVersion }
+      summary = { id: value.id, orderNumber: value.orderNumber, status: value.status, expectedVersion: value.expectedVersion, failureCode: value.failureCode || null }
       break
     case 'orders.analyzeFailures': {
       const expectedRange = buildDateRange(parameters, auth.workflowReferenceTime).range
@@ -88,7 +88,8 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
         value.updatedStock === preview.proposedStock && value.product.stock === value.updatedStock &&
         value.updatedRecordVersion === parameters.expectedVersion + 1 && readBack?.id === parameters.productId &&
         readBack.stock === value.updatedStock && readBack.expectedVersion === value.updatedRecordVersion)
-      summary = { productId: value.product.id, previousStock: value.previousStock, updatedStock: value.updatedStock, recordVersion: value.updatedRecordVersion }
+      summary = { productId: value.product.id, sku: value.product.sku, productName: value.product.name, operation: parameters.operation,
+        quantity: parameters.quantity, previousStock: value.previousStock, updatedStock: value.updatedStock, recordVersion: value.updatedRecordVersion }
       break
     case 'orders.cancel':
     case 'orders.updateStatus': {
@@ -110,7 +111,8 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
       if (['failed_orders', 'sales'].includes(parameters.reportType)) {
         requireMatch(same(buildDateRange(parameters.filters, auth.workflowReferenceTime).range, readBack.summary.range))
       }
-      summary = { id: value.id, reportId: value.id, reportNumber: value.reportNumber, recordCount: value.recordCount, format: value.format }
+      summary = { id: value.id, reportId: value.id, reportNumber: value.reportNumber, recordCount: value.recordCount,
+        format: value.format, reportType: readBack.reportType, generatedAt: readBack.generatedAt, range: readBack.summary.range?.label || null }
       break
     case 'reports.get':
       requireMatch(value.id === parameters.reportId)

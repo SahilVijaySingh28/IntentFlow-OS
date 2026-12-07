@@ -9,7 +9,7 @@ import { useWorkflowStore } from '../../stores/workflowStore.js'
 import * as api from '../../services/workflow.service.js'
 
 vi.mock('../../services/workflow.service.js', () => ({
-  planWorkflow: vi.fn(), executeWorkflow: vi.fn(), confirmWorkflow: vi.fn(),
+  startWorkflow: vi.fn(), executeWorkflow: vi.fn(), confirmWorkflow: vi.fn(),
 }))
 
 const planned = {
@@ -40,28 +40,38 @@ describe('intent command palette', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('keeps interpretation available before a workflow has been planned', () => {
+  it('offers run and preview once an objective is entered', () => {
     useUiStore.getState().setIntentPaletteOpen(true)
     render(<MemoryRouter initialEntries={['/dashboard']}><IntentCommandBar /></MemoryRouter>)
-    expect(screen.getByRole('button', { name:'Interpret intent' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Plan workflow' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Run objective' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Preview plan' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Execute workflow' })).not.toBeInTheDocument()
   })
 
-  it('plans on submit and displays actual verified results and pending browser state', async () => {
-    api.planWorkflow.mockResolvedValue({ status: 'planned', workflow: planned })
+  it('previews on request and displays actual verified results and pending browser state', async () => {
+    api.startWorkflow.mockResolvedValue({ status: 'planned', workflow: planned })
     api.executeWorkflow.mockResolvedValue({
       ...planned, canExecute: false, status: 'awaiting_client', completedSteps: 1,
       plan: [{ ...planned.plan[0], status: 'completed', resultSummary: { verified: true, summary: { totalMatchingOrders: 2 } } }],
     })
     openPalette()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Show failed orders' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Plan workflow' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Preview plan' }))
     expect(await screen.findByText('orders:read')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Execute workflow' }))
     expect(await screen.findByText('2 matching orders')).toBeInTheDocument()
     expect(screen.getByText(/Waiting for the browser to verify/)).toBeInTheDocument()
     expect(api.executeWorkflow).toHaveBeenCalledWith('workflow-1', 1, expect.any(AbortSignal))
+  })
+
+  it('submits a safe objective directly and closes the palette for browser navigation', async () => {
+    api.startWorkflow.mockResolvedValue({ workflow: { ...planned, status: 'awaiting_client', canExecute: false } })
+    openPalette()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Show failed orders' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Run objective' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(api.startWorkflow).toHaveBeenCalledWith(expect.objectContaining({ objective: 'Show failed orders', preview: false }), expect.any(AbortSignal))
+    expect(api.executeWorkflow).not.toHaveBeenCalled()
   })
 
   it('requires separate approval and execution for a confirmed stock change', async () => {
@@ -84,9 +94,9 @@ describe('intent command palette', () => {
 
   it('discards a previous account’s in-flight plan when the session is cleared', async () => {
     let resolvePlan
-    api.planWorkflow.mockImplementation(() => new Promise((resolve) => { resolvePlan = resolve }))
-    const request = useWorkflowStore.getState().plan('Show failed orders', {})
-    const signal = api.planWorkflow.mock.calls[0][1]
+    api.startWorkflow.mockImplementation(() => new Promise((resolve) => { resolvePlan = resolve }))
+    const request = useWorkflowStore.getState().start('Show failed orders', {})
+    const signal = api.startWorkflow.mock.calls[0][1]
     useAuthStore.getState().logout()
     expect(signal.aborted).toBe(true)
     resolvePlan({ status: 'planned', workflow: planned })
