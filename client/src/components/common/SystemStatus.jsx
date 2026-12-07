@@ -13,10 +13,11 @@ export default function SystemStatus({ compact = false }) {
       setBackend('checking');setDatabase('checking')
       try{
         const health=await api.get('/health',{signal:controller.signal,timeout:5000})
-        if(health.status!==200){setBackend('unavailable');setDatabase('unknown');return}
+        if(controller.signal.aborted)return
+        if(health.data?.status!=='operational'){setBackend('unavailable');setDatabase('unknown');return}
         setBackend('connected')
-        try{const ready=await api.get('/ready',{signal:controller.signal,timeout:5000,validateStatus:(status)=>status===200||status===503});setDatabase(ready.status===200?'connected':'unavailable')}catch{setDatabase('unavailable')}
-      }catch{setBackend('unavailable');setDatabase('unknown')}
+        try{const ready=await api.get('/ready',{signal:controller.signal,timeout:5000,validateStatus:(status)=>status===200||status===503});if(!controller.signal.aborted)setDatabase(ready.data?.status==='ready'&&ready.data.database?.status==='connected'?'connected':'unavailable')}catch{if(!controller.signal.aborted)setDatabase('unavailable')}
+      }catch{if(!controller.signal.aborted){setBackend('unavailable');setDatabase('unknown')}}
     }
     check()
     return()=>controller.abort()

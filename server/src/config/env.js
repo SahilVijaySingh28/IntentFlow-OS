@@ -7,6 +7,7 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535),
   NODE_ENV: z.enum(['development', 'test', 'production']),
   CLIENT_URL: z.string().url(),
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(3),
   MONGODB_URI: z.string().optional().transform((value) => value?.trim() || undefined),
   MONGODB_DB_NAME: z.string().trim().min(1).max(63).default('intentflow_os'),
   DB_SERVER_SELECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000),
@@ -42,6 +43,7 @@ export function loadConfig({ requireMongoUri = false, requireAuthSecret = false 
     PORT: process.env.PORT ?? '5000',
     NODE_ENV: process.env.NODE_ENV ?? 'development',
     CLIENT_URL: process.env.CLIENT_URL ?? 'http://localhost:5173',
+    TRUST_PROXY_HOPS: process.env.TRUST_PROXY_HOPS ?? '0',
     MONGODB_URI: process.env.MONGODB_URI,
     MONGODB_DB_NAME: process.env.MONGODB_DB_NAME ?? 'intentflow_os',
     DB_SERVER_SELECTION_TIMEOUT_MS: process.env.DB_SERVER_SELECTION_TIMEOUT_MS ?? '10000',
@@ -89,10 +91,16 @@ export function loadConfig({ requireMongoUri = false, requireAuthSecret = false 
     throw new Error('MONGODB_URI is required to start the application server')
   }
 
+  const client = new URL(parsed.data.CLIENT_URL)
+  if (!['http:', 'https:'].includes(client.protocol) || client.href !== `${client.origin}/` ||
+      (parsed.data.NODE_ENV === 'production' && client.protocol !== 'https:')) {
+    throw new Error('CLIENT_URL must be a frontend origin and must use HTTPS in production')
+  }
+
   if (requireAuthSecret) {
     const secret = parsed.data.JWT_SECRET
     const placeholders = ['change-me', 'replace-me', 'jwt-secret', 'supersecret', 'secret']
-    if (!secret || secret.length < 32 || placeholders.includes(secret.toLowerCase())) {
+    if (!secret || Buffer.byteLength(secret, 'utf8') < 32 || placeholders.includes(secret.toLowerCase())) {
       throw new Error('JWT_SECRET must contain at least 32 bytes of secret material and cannot be a known placeholder')
     }
   }
@@ -100,7 +108,8 @@ export function loadConfig({ requireMongoUri = false, requireAuthSecret = false 
   cachedConfig = {
     port: parsed.data.PORT,
     nodeEnv: parsed.data.NODE_ENV,
-    clientUrl: parsed.data.CLIENT_URL,
+    clientUrl: client.origin,
+    trustProxyHops: parsed.data.TRUST_PROXY_HOPS,
     mongodbUri: parsed.data.MONGODB_URI,
     mongodbDbName: parsed.data.MONGODB_DB_NAME,
     dbServerSelectionTimeoutMs: parsed.data.DB_SERVER_SELECTION_TIMEOUT_MS,

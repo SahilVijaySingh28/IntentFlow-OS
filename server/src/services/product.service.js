@@ -38,24 +38,35 @@ export function serializeProductDetail(product) {
   return serializeProduct(product)
 }
 
-export async function getInventoryHealth(authContext) {
+export async function getInventoryHealth(authContext, { includeAttention = false } = {}) {
   requireProductRead(authContext)
-  const products = await Product.find({ status: 'active' }).select('_id name sku category stock reorderLevel status').lean()
-  let healthy = 0
-  let low = 0
-  let out = 0
-  for (const product of products) {
-    const classification = getStockClassification(product)
-    if (classification === 'healthy') healthy += 1
-    else if (classification === 'low_stock') low += 1
-    else out += 1
-  }
+  const [snapshot] = await Product.aggregate([
+    { $match: { status: 'active' } },
+    { $facet: {
+      totals: [{ $group: {
+        _id: null,
+        count: { $sum: 1 },
+        out: { $sum: { $cond: [{ $eq: ['$stock', 0] }, 1, 0] } },
+        low: { $sum: { $cond: [{ $and: [{ $gt: ['$stock', 0] }, { $lte: ['$stock', '$reorderLevel'] }] }, 1, 0] } },
+      } }],
+      ...(includeAttention ? { attention: [
+        { $match: { $expr: { $lte: ['$stock', '$reorderLevel'] } } },
+        { $sort: { stock: 1, name: 1, sku: 1 } },
+        { $limit: 20 },
+        { $project: { name: 1, sku: 1, category: 1, stock: 1, reorderLevel: 1 } },
+      ] } : {}),
+    } },
+  ])
+  const { count = 0, out = 0, low = 0 } = snapshot?.totals[0] ?? {}
   return {
-    activeProductCount: products.length,
-    healthyStockCount: healthy,
+    activeProductCount: count,
+    healthyStockCount: count - low - out,
     lowStockCount: low,
     outOfStockCount: out,
     reorderNeededCount: low + out,
+    ...(includeAttention ? { products: (snapshot?.attention ?? []).map(({ _id, ...product }) => ({
+      id: String(_id), ...product, classification: getStockClassification(product),
+    })) } : {}),
     snapshot: true,
   }
 }
@@ -87,7 +98,9 @@ export async function listProducts(filters, authContext) {
 
   const pipelineMatch = { ...filter, ...stockMatch }
   const sortDirection = filters.sortOrder === 'asc' ? 1 : -1
-  const sort = { [filters.sortBy]: sortDirection, name: 1, sku: 1 }
+  const sort = { [filters.sortBy]: sortDirection }
+  if (filters.sortBy !== 'name') sort.name = 1
+  if (filters.sortBy !== 'sku') sort.sku = 1
   const [products, totalRecords, health] = await Promise.all([
     Product.find(pipelineMatch).sort(sort).skip((filters.page - 1) * filters.limit).limit(filters.limit).lean(),
     Product.countDocuments(pipelineMatch),

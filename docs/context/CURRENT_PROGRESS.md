@@ -2,10 +2,10 @@
 
 ## Status Snapshot
 
-- **Completed scope** · Steps 6 through 13.
+- **Completed local scope** · Steps 6 through 14. The hosted rollout awaits deployment account access, an authorized push, and HTTPS smoke testing.
 - **Current implementation** · Authenticated workspaces, operational views, analytics, reports, trusted workflow planning, browser verification, adaptive execution and recovery, and persisted Action History.
 - **Current boundary** · Recovery runs in the API and browser. Customer CRUD and realtime infrastructure are outside this milestone.
-- **Verification** · See the [Chrome benchmark and verification record](../interaction-efficiency.md) and [recovery behavior](../workflow-recovery.md). Earlier checkpoint notes follow.
+- **Verification** · See the [Step 14 verification record](../final-verification.md), [benchmarks](../interaction-efficiency.md), and [recovery behavior](../workflow-recovery.md). Earlier checkpoint notes follow.
 
 ## Implemented So Far
 
@@ -140,19 +140,12 @@ No unresolved Step 8, Step 9 or Step 10 functional defect is recorded in automat
 
 ## Exact Next Step
 
-Steps 9 and 10 are completed. The next planned milestone is dynamic workflow planning, permission validation and actual registered-action execution. Do not begin that milestone without an explicit numbered prompt or user-authorized scope.
-
-Step 10 added interpretation and registered capability metadata only. It does not execute workflows or business mutations.
+Publish the reviewed Step 14 checkpoint only after the owner authorizes a push. Configure the Vercel and Render services, approve the narrow Atlas network access, then verify the hosted workflow before submitting. See the [deployment guide](../deployment.md) and [submission description](../submission.md).
 
 ## Not Yet Implemented
 
-- A user-authorized dynamic workflow-planning and execution step.
 - Functional customer operations.
 - Remaining business REST API coverage beyond dashboard, order, inventory and report management.
 - Advanced reports, scheduled reports and server-side binary storage.
-- Gemini intent interpretation is implemented as optional interpretation infrastructure; provider access is not currently confirmed.
-- Browser-side workflow command execution and acknowledgment remain pending; backend workflow planning/execution is implemented.
-- Clarification/confirmation UX tied to actual actions.
-- Action verification/retry/cancel flows and audit UI integration.
 - Realtime product behavior; direct Socket.IO packages were removed.
 - Refresh-token rotation and server-side token revocation (documented limitations; not necessarily original planned features).

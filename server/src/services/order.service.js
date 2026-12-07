@@ -100,17 +100,18 @@ export async function listOrders(filters, authContext, referenceTime) {
   }
 
   const sortDirection = filters.sortOrder === 'asc' ? 1 : -1
-  const sort = { [filters.sortBy]: sortDirection, orderNumber: 1 }
+  const sort = { [filters.sortBy]: sortDirection }
+  if (filters.sortBy !== 'orderNumber') sort.orderNumber = 1
   const page = filters.page
   const limit = filters.limit
-  const [orders, totalRecords, summaryRows] = await Promise.all([
+  const [orders, summaryRows] = await Promise.all([
     Order.find(filter).populate({ path: 'customerId', select: 'name email phone city state', options: { lean: true } }).sort(sort).skip((page - 1) * limit).limit(limit).lean(),
-    Order.countDocuments(filter),
     Order.aggregate([
       { $match: filter },
       { $group: { _id: null, total: { $sum: 1 }, failed: { $sum: { $cond: [{ $eq: ['$status', 'failed'] }, 1, 0] } }, pending: { $sum: { $cond: [{ $eq: ['$status', 'pending'] }, 1, 0] } }, matchedValuePaise: { $sum: '$totalAmountPaise' } } },
     ]),
   ])
+  const totalRecords = summaryRows[0]?.total ?? 0
 
   return {
     orders: orders.map((order) => serializeOrder(order, authContext)),

@@ -1,5 +1,5 @@
 import Order from '../models/Order.js'
-import Product from '../models/Product.js'
+import { getInventoryHealth } from './product.service.js'
 import Customer from '../models/Customer.js'
 import { ORDER_STATUSES, PAYMENT_STATUSES, FAILURE_CODES } from '../constants/businessStatuses.js'
 import { percentageChange, BUSINESS_TIMEZONE } from '../utils/dateRange.js'
@@ -144,25 +144,7 @@ export async function getFailureAnalysis(range, comparisonRange, authContext, fa
 
 export async function getInventorySummary(authContext) {
   if (!hasPermission(authContext, 'inventory:read')) return null
-  const products = await Product.find({ status: 'active' }).select('_id name sku category stock reorderLevel status').lean()
-  let healthy = 0
-  let low = 0
-  let out = 0
-  for (const product of products) {
-    if (product.stock === 0) out += 1
-    else if (product.stock <= product.reorderLevel) low += 1
-    else healthy += 1
-  }
-  const attention = products
-    .filter((product) => product.stock <= product.reorderLevel)
-    .sort((a, b) => (a.stock - b.stock) || a.name.localeCompare(b.name) || a.sku.localeCompare(b.sku))
-    .slice(0, 20)
-    .map((product) => ({
-      id: String(product._id), name: product.name, sku: product.sku, category: product.category,
-      stock: product.stock, reorderLevel: product.reorderLevel,
-      classification: product.stock === 0 ? 'out_of_stock' : 'low_stock',
-    }))
-  return { activeProductCount: products.length, healthyStockCount: healthy, lowStockCount: low, outOfStockCount: out, reorderNeededCount: low + out, products: attention, snapshot: true }
+  return getInventoryHealth(authContext, { includeAttention: true })
 }
 
 export async function getTopProducts(range, authContext) {

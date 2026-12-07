@@ -20,22 +20,30 @@ registerApplicationActions()
 
 const app = express()
 app.locals.geminiConfig=config
+if (config.trustProxyHops) app.set('trust proxy', config.trustProxyHops)
 
 app.use(helmet())
 app.use(cors({
-  origin: config.clientUrl,
+  origin: (origin, callback) => callback(null, origin === config.clientUrl),
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Authorization', 'Content-Type'],
 }))
+app.use('/api', (_request, response, next) => {
+  response.set('Cache-Control', 'no-store')
+  next()
+})
 app.use(express.json({ limit: '1mb' }))
 app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 
 if (config.nodeEnv !== 'test') {
-  app.use(morgan(config.nodeEnv === 'production' ? 'combined' : 'dev'))
+  morgan.token('route-template', (request) => request.route ? `${request.baseUrl}${request.route.path}` : '-')
+  app.use(morgan(config.nodeEnv === 'production' ? ':method :route-template :status :response-time ms' : 'dev'))
 }
 
 app.use(rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 300,
+  skip: (request) => request.path === '/api/health' || request.path === '/api/ready',
   standardHeaders: 'draft-8',
   legacyHeaders: false,
 }))

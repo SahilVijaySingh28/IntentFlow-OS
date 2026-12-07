@@ -321,6 +321,21 @@ describeMongo('Step 11 with isolated MongoDB', () => {
   })
   const fixtureProduct = () => Product.findById(fixtures.product._id).lean()
 
+  it('preserves descending order and inventory totals when pagination sorts on an identifier or name', async () => {
+    await Product.create({
+      name: 'Z Sorting Fixture', sku: 'ZZ-SORTING-FIXTURE', category: 'Fixture', stock: 0, reorderLevel: 5,
+      description: 'Disposable sorting fixture', pricePaise: 300, costPricePaise: 150,
+    })
+    const orders = await api('get', '/orders?sortBy=orderNumber&sortOrder=desc&limit=1')
+    expect(orders.body.data.orders[0].orderNumber).toBe(fixtures.statusOrder.orderNumber)
+    expect(orders.body.data.pagination.totalRecords).toBe(orders.body.data.summary.totalMatchingOrders)
+    for (const sortBy of ['name', 'sku']) {
+      const inventory = await api('get', `/products?sortBy=${sortBy}&sortOrder=desc&limit=1`)
+      expect(inventory.body.data.products[0].sku).toBe('ZZ-SORTING-FIXTURE')
+      expect(inventory.body.data.summary.inventoryHealth).toMatchObject({ activeProductCount: 2, healthyStockCount: 1, outOfStockCount: 1, reorderNeededCount: 1 })
+    }
+  })
+
   it('starts safe workflows automatically, preserves preview, and denies unauthorized compounds', async () => {
     const auto = (await start('Show failed orders from the last seven days')).body.data.workflow
     expect(auto).toMatchObject({ executionMode: 'automatic', status: 'awaiting_client', completedSteps: 1 })
@@ -409,7 +424,9 @@ describeMongo('Step 11 with isolated MongoDB', () => {
       expect(failed).toMatchObject({ status: 'failed', canResume: true, error: { recovery: 'retry_read' }, metrics: { retryCount: 2 } })
       expect(failed.plan[0].attempts).toBe(3)
       lookup.mockRestore()
-      const resumed = (await resume(failed)).body.data.workflow
+      const contenders = await Promise.all([resume(failed), resume(failed)])
+      expect(contenders.map((response) => response.status).sort()).toEqual([200, 409])
+      const resumed = contenders.find((response) => response.status === 200).body.data.workflow
       expect(resumed).toMatchObject({ id: failed.id, status: 'awaiting_client', metrics: { resumeCount: 1 } })
       expect(resumed.plan[0].attempts).toBe(4)
       const command = resumed.pendingCommands[0]

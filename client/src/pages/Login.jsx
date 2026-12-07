@@ -13,13 +13,14 @@ export default function Login() {
   const login = useAuthStore((state) => state.login)
   const isLoading = useAuthStore((state) => state.isLoading)
   const error = useAuthStore((state) => state.error)
+  const sessionStatus = useAuthStore((state) => state.sessionStatus)
+  const initializeAuth = useAuthStore((state) => state.initializeAuth)
   const clearError = useAuthStore((state) => state.clearError)
   const navigate = useNavigate()
   const location = useLocation()
   const publicRegistration = import.meta.env.VITE_ALLOW_PUBLIC_REGISTRATION === 'true'
 
   async function submit(event) {
-    event.preventEvent?.()
     event.preventDefault()
     clearError()
 
@@ -62,7 +63,7 @@ export default function Login() {
               </div>
             ))}
           </div>
-          <p className="mt-4 text-xs text-[var(--text-muted)]">Execution capabilities shown are planned; authentication is the active interface in this step.</p>
+          <p className="mt-4 text-sm text-[var(--text-muted)]">Filter orders, compare inventory, and generate reports from one instruction.</p>
         </div>
         <p className="text-xs text-[var(--text-muted)]">Spectov Hackathon 2026 · SNH-WD-05</p>
       </section>
@@ -75,7 +76,11 @@ export default function Login() {
           </div>
           <p className="text-xs font-semibold uppercase text-indigo-500">Workspace access</p>
           <h2 className="mt-2 text-3xl font-semibold">Welcome back</h2>
-          <p className="mt-2 text-sm text-[var(--text-muted)]">Sign in to continue to your workspace.</p>
+          <p className="mt-2 text-sm text-[var(--text-muted)]">Filter orders, compare products, and run verified workflows. Judges can sign in with the evaluation credentials supplied privately.</p>
+          {sessionStatus === 'network-error' && <div className="mt-3 rounded-md border border-[var(--border)] p-3 text-xs text-[var(--text-muted)]">
+            The demo backend may still be starting. Your session can be restored when it is available.
+            <button type="button" className="mt-2 block font-medium text-indigo-500" onClick={initializeAuth}>Retry session</button>
+          </div>}
 
           <form className="mt-8 space-y-5" onSubmit={submit} noValidate>
             <div>

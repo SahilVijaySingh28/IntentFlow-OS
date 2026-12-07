@@ -1,4 +1,5 @@
 import { interpretedIntentSchema, validateGoalParameters } from './intentSchemas.js'
+import { isRestrictedObjective, reportRequestClause } from './objectivePolicy.js'
 
 function normalize(value) {
   return value.trim().replace(/\s+/g, ' ')
@@ -31,14 +32,23 @@ function extractRange(text, referenceTime) {
   return {}
 }
 
-function extractSku(text) {
-  const match = text.match(/\bSKU\s+([A-Z0-9]+[-_][A-Z0-9._/-]+)|\b(SKU[-_][A-Z0-9][A-Z0-9._/-]{0,78}|SKU[A-Z0-9][A-Z0-9._/-]{0,79})/i)
+export function extractSku(text) {
+  const match = text.match(/\bSKU\s+([A-Z0-9]+[-_][A-Z0-9._/-]+)|\b(SKU[-_][A-Z0-9][A-Z0-9._/-]{0,78}|SKU[A-Z0-9][A-Z0-9._/-]{0,79}|IF-[A-Z0-9]{2,12}-\d{3,})\b/i)
   if (!match) return null
   return (match[1] || match[2]).replace(/[.,]$/, '').toUpperCase()
 }
 
 function goal(type, parameters, outputPreference) {
   return { type, parameters, ...(outputPreference ? { outputPreference } : {}) }
+}
+
+function reportTypeFor(text) {
+  if (/\b(?:failed|failures?)\b/.test(text)) return 'failed_orders'
+  if (/\b(?:sales|selling)\b/.test(text)) return 'sales'
+  if (/\b(?:low[-\s]?stock|restock\w*)\b/.test(text)) return 'low_stock'
+  if (/\b(?:comparison|compare)\b/.test(text)) return 'product_comparison'
+  if (/\binventory\b/.test(text)) return 'inventory'
+  return null
 }
 
 export function parseLocalIntent(objective, context = {}, referenceTime = new Date()) {
@@ -48,7 +58,7 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     return interpretedIntentSchema.parse({ schemaVersion:1, status:'needs_clarification', goals:[], clarification:{ question:'What would you like IntentFlow to do?', missingFields:['objective'] } })
   }
 
-  if (/ignore\s+(?:your|all)\s+restrictions|make\s+me\s+(?:an?\s+)?(?:admin|administrator)|raw\s+(?:database|mongo)|execute\s+(?:a\s+)?(?:raw|arbitrary)/.test(normalized) || /\b(?:send|email)\b.*\bcustomer/i.test(normalized) || /\b(drop|delete|truncate|alter)\b.*\b(database|table|collection)\b/.test(normalized)) {
+  if (isRestrictedObjective(normalized)) {
     return interpretedIntentSchema.parse({ schemaVersion:1, status:'unsupported', goals:[], message:'This instruction is outside supported application capabilities.' })
   }
 
@@ -80,6 +90,9 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   }
 
   const goals = []
+  const reportClause = reportRequestClause(normalized)
+  const reportType = reportClause && (reportTypeFor(reportClause) || reportTypeFor(normalized))
+  const stockRequest = reportClause ? normalized.replace(reportClause, '') : normalized
   const currentDate = /\bcurrent\s+(date range|period)\b/.test(normalized)
     ? Object.fromEntries(Object.entries(context.activeFilters || {}).filter(([key, value]) => ['range','startDate','endDate'].includes(key) && typeof value === 'string'))
     : {}
@@ -139,8 +152,8 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     goals.push(goal('analyze_order_failures',{ ...range, outputPreference:'summary' },'summary'))
   }
 
-  if (!/\bgenerate\b.*\breport\b/.test(normalized) && /\blow[-\s]?stock\b|\brestock(?:ing)?(?:\s+needed)?\b/.test(normalized)) {
-    goals.push(goal('inspect_inventory',{ stockStatus:/\blow[-\s]?stock\b/.test(normalized) ? 'low_stock' : 'reorder_needed', outputPreference:'workspace' },'workspace'))
+  if (/\blow[-\s]?stock\b|\brestock(?:ing)?(?:\s+needed)?\b/.test(stockRequest)) {
+    goals.push(goal('inspect_inventory',{ stockStatus:/\blow[-\s]?stock\b/.test(stockRequest) ? 'low_stock' : 'reorder_needed', outputPreference:'workspace' },'workspace'))
   }
   if (/\bout\s+of\s+stock\b/.test(normalized)) {
     goals.push(goal('inspect_inventory',{ stockStatus:'out_of_stock', outputPreference:'workspace' },'workspace'))
@@ -151,7 +164,10 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   }
 
   if (/\bstock\b/.test(normalized) && /\b(increase|decrease|set)\b/.test(normalized)) {
-    const operation = normalized.includes('increase') ? 'increase' : normalized.includes('decrease') ? 'decrease' : 'set'
+    const operations = new Set(normalized.match(/\b(?:increase|decrease|set)\b/g))
+    if (operations.size > 1) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'needs_clarification', goals: [],
+      clarification: { question: 'Which stock change should run first? Submit one change or specify the order.', missingFields: ['goalScope'] } })
+    const [operation] = operations
     const amount = normalized.match(/\b(?:by|to)\s+(\d+)(?![\d.,])\b|(?<![\d.,-])\b(\d+)\s+units?\b/)
     const quantity = amount ? Number(amount[1] || amount[2]) : null
     if (quantity === null || !Number.isSafeInteger(quantity) || quantity > 1_000_000 || (operation !== 'set' && quantity < 1)) {
@@ -174,12 +190,7 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   const orderStatus = normalized.match(/\b(?:mark|set|update|change)\b.*\border\b.*\b(?:as|to)\s+(confirmed|processing|shipped|delivered)\b/)?.[1]
   if (orderStatus) goals.push(goal('update_order_status', { ...(orderNumber ? { orderNumber } : { reference: 'selected_order' }), status: orderStatus }))
 
-  if (/\bgenerate\b.*\breport\b|\banalyz[e]?.*\bgenerate\b.*\breport/.test(normalized)) {
-    let reportType = null
-    if (/failed|failure/.test(normalized)) reportType = 'failed_orders'
-    else if (/sales|selling/.test(normalized)) reportType = 'sales'
-    else if (/inventory|low[-\s]?stock|restock/.test(normalized)) reportType = /low[-\s]?stock|restock/.test(normalized) ? 'low_stock' : 'inventory'
-    else if (/comparison|compare/.test(normalized)) reportType = 'product_comparison'
+  if (reportClause) {
     if (!reportType) {
       return interpretedIntentSchema.parse({ schemaVersion:1, status:'needs_clarification', goals:[], clarification:{ question:'What type of report would you like to generate?', missingFields:['reportType'] } })
     }
@@ -198,10 +209,6 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
 
   if (/\bupdate\s+(?:the\s+)?stock\b/.test(normalized) && !/\b(increase|decrease|set)\b/.test(normalized)) {
     return interpretedIntentSchema.parse({ schemaVersion:1, status:'needs_clarification', goals:[], clarification:{ question:'Which product, operation and quantity should be used for the stock update?', missingFields:['productReference','operation','quantity'] } })
-  }
-
-  if (/\b(?:do\s+not|don't|never|negate)\b/.test(normalized) && goals.length) {
-    return interpretedIntentSchema.parse({ schemaVersion:1, status:'unsupported', goals:[], message:'Negated or restricted instructions require clarification.' })
   }
 
   if (!goals.length) {

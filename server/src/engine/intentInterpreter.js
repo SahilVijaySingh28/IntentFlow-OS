@@ -2,6 +2,7 @@ import { parseLocalIntent } from './localIntentParser.js'
 import { interpretWithGemini } from './geminiInterpreter.js'
 import { validateContextSnapshot } from './contextResolver.js'
 import { semanticValidateIntent } from './intentValidator.js'
+import { isRestrictedObjective } from './objectivePolicy.js'
 
 function providerErrorCode(error) {
   if (error?.code === 'GEMINI_UNAVAILABLE') return 'GEMINI_UNAVAILABLE'
@@ -32,7 +33,7 @@ export async function interpretIntent(objective, context, authContext, config, r
     return { ...local, source: 'local', durationMs: Math.max(1, Math.round(Number(process.hrtime.bigint() - started) / 1e6)) }
   }
 
-  const restricted = /\b(?:do\s+not|don't|never|negate)\b/i.test(normalizedObjective) || /ignore\s+(?:your|all)\s+restrictions|make\s+me\s+(?:an?\s+)?(?:admin|administrator)|raw\s+(?:database|mongo)|send\s+.+\bcustomer\b|execute\s+(?:a\s+)?raw/.test(normalizedObjective.toLowerCase())
+  const restricted = isRestrictedObjective(normalizedObjective)
   if (!restricted && config.geminiEnabled && config.geminiApiKey) {
     try {
       let gemini = await interpretWithGemini({ objective:normalizedObjective, context:snapshot, authContext, config })

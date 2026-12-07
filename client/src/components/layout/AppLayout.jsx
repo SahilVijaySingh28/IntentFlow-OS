@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { Suspense, useEffect } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { X } from 'lucide-react'
 import Sidebar from './Sidebar.jsx'
@@ -10,7 +10,7 @@ import WorkflowStatus from '../intent/WorkflowStatus.jsx'
 import { useProductSelectionStore } from '../../stores/productSelectionStore.js'
 
 const titles = {
-  '/dashboard': 'Dashboard', '/orders': 'Orders', '/inventory': 'Inventory', '/customers': 'Customers', '/reports': 'Reports', '/workflows': 'Workflows', '/action-history': 'Action History', '/profile': 'Profile',
+  '/dashboard': 'Dashboard', '/orders': 'Orders', '/inventory': 'Inventory', '/reports': 'Reports', '/workflows': 'Workflows', '/action-history': 'Action History', '/profile': 'Profile',
 }
 
 export default function AppLayout() {
@@ -32,7 +32,9 @@ export default function AppLayout() {
       <div className="flex min-w-0 flex-1 flex-col">
         <Header title={title} />
         <WorkflowStatus />
-        <main className="flex-1 overflow-y-auto"><div className="mx-auto w-full max-w-7xl p-4 sm:p-6 lg:p-8"><Outlet /></div></main>
+        <main className="min-w-0 flex-1 overflow-y-auto"><div className="mx-auto w-full max-w-7xl p-4 sm:p-6 lg:p-8">
+          <Suspense fallback={<p role="status" className="text-sm text-[var(--text-muted)]">Loading {title}…</p>}><Outlet /></Suspense>
+        </div></main>
       </div>
       <IntentCommandBar />
     </div>

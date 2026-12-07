@@ -13,7 +13,7 @@ async function start() {
     const { default: app } = await import('./app.js')
 
     await new Promise((resolve, reject) => {
-      server = app.listen(config.port, resolve)
+      server = app.listen(config.port, '0.0.0.0', resolve)
       server.on('error', reject)
     })
 

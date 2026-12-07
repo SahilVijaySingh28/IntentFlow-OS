@@ -1,7 +1,7 @@
 export function formatPaise(paise, { compact = false } = {}) {
   const value = Number.isSafeInteger(paise) ? paise / 100 : 0
   return new Intl.NumberFormat('en-IN', {
-    style: 'currency', currency: 'INR', maximumFractionDigits: value % 1 === 0 ? 0 : 2,
+    style: 'currency', currency: 'INR', maximumFractionDigits: compact ? 1 : value % 1 === 0 ? 0 : 2,
     notation: compact ? 'compact' : 'standard',
   }).format(value)
 }

@@ -12,6 +12,7 @@ vi.mock('./config/database.js', () => ({
 }))
 
 import app from './app.js'
+import { config } from './config/env.js'
 
 beforeEach(() => {
   databaseMock.status = 'disconnected'
@@ -134,6 +135,19 @@ describe('IntentFlow OS API', () => {
 
     expect(response.status).toBe(401)
     expect(response.body.code).toBe('AUTHENTICATION_REQUIRED')
+    expect(response.headers['cache-control']).toBe('no-store')
+  })
+
+  it('allows authorized API headers only for the configured frontend origin', async () => {
+    const approved = config.clientUrl
+    const preflight = (origin) => request(app).options('/api/workflows/start').set({
+      Origin: origin, 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type',
+    })
+    const accepted = await preflight(approved)
+    expect(accepted.status).toBe(204)
+    expect(accepted.headers['access-control-allow-origin']).toBe(approved)
+    expect(accepted.headers['access-control-allow-headers']).toMatch(/authorization/i)
+    expect((await preflight('https://other.example')).headers['access-control-allow-origin']).toBeUndefined()
   })
 
   it('order detail rejects missing authentication', async () => {

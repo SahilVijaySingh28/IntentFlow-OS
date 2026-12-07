@@ -2,17 +2,20 @@ import axios from 'axios'
 import { clearStoredSession, getStoredToken } from '../utils/storage.js'
 
 export const api = axios.create({
-  baseURL: (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, ''),
+  baseURL: (import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:5000/api' : '/api')).replace(/\/$/, ''),
   timeout: 10000,
   headers: { 'Content-Type': 'application/json' },
 })
 
 api.interceptors.request.use((config) => {
-  const currentBase = api.defaults.baseURL
-  const url = String(config.url || '')
-  const isRelative = url.startsWith('/') || url.startsWith(currentBase)
   const token = getStoredToken()
-  if (token && isRelative) config.headers.Authorization = `Bearer ${token}`
+  if (token) {
+    const allowed = new URL(api.defaults.baseURL, window.location.origin)
+    const target = new URL(api.getUri(config), window.location.origin)
+    if (target.origin === allowed.origin && (target.pathname === allowed.pathname || target.pathname.startsWith(`${allowed.pathname}/`))) {
+      config.headers.Authorization = `Bearer ${token}`
+    }
+  }
   return config
 })
 
@@ -32,7 +35,8 @@ api.interceptors.response.use(
 
 export function getApiError(error) {
   if (error?.code === 'ERR_CANCELED') return { code: 'REQUEST_CANCELLED', message: 'The request was cancelled.' }
-  if (!error?.response) return { code: 'NETWORK_ERROR', message: 'Cannot reach the backend. Check your connection and try again.' }
+  if (['ECONNABORTED', 'ETIMEDOUT'].includes(error?.code)) return { code: 'REQUEST_TIMEOUT', message: 'The backend took too long to respond. Check the workflow status before resubmitting an objective.' }
+  if (!error?.response) return { code: 'NETWORK_ERROR', message: 'Cannot reach the backend. The demo service may be starting. Wait a moment and retry.' }
 
   const status = error.response.status
   const data = error.response.data || {}
@@ -44,7 +48,9 @@ export function getApiError(error) {
     409: data.message || 'The operation conflicts with existing data.',
     429: data.message || 'Too many attempts. Try again later.',
     500: 'The server could not complete the request.',
+    502: 'The demo backend may be starting. Wait a moment and try again.',
     503: 'The backend or database is temporarily unavailable.',
+    504: 'The backend took too long to respond. Check the workflow status before resubmitting an objective.',
   }
   return { code: data.code || `HTTP_${status}`, message: messages[status] || data.message || 'The request could not be completed.' }
 }

@@ -1,11 +1,10 @@
 import crypto from 'node:crypto'
 import AppError from '../utils/AppError.js'
-import { parseLocalIntent } from './localIntentParser.js'
+import { extractSku, parseLocalIntent } from './localIntentParser.js'
 import { semanticValidateIntent } from './intentValidator.js'
 
 const stockOperation = /\b(increase|decrease|set)\b/i
 const stockQuantity = /\b(?:by|to)\s+(\d+)\b/i
-const skuText = /\bSKU\s+([A-Z\d]+[-_][A-Z\d._/-]+)|\b(SKU[-_][A-Z\d][A-Z\d._/-]*)/i
 const compound = /\b(?:and|then|before|after)\s+(?:open|show|list|find|generate|create|increase|decrease|set|update|cancel|compare|analy[sz]e)\b/i
 const fail = (message) => { throw new AppError(400, 'CLARIFICATION_ANSWER_INVALID', message) }
 
@@ -33,7 +32,7 @@ export function applyClarification(workflow, answer, auth) {
   if (kind === 'stock') {
     const oldOperation = original.match(stockOperation)?.[1]?.toLowerCase()
     const oldQuantity = original.match(stockQuantity)?.[1] ?? original.match(/\b(\d+)\s+units?\b/i)?.[1]
-    const oldSku = original.match(skuText)?.slice(1).find(Boolean)?.toUpperCase()
+    const oldSku = extractSku(original)
     const text = answer.trim().replace(/[.!]$/, '')
     const full = text.match(/^(?:(increase|decrease|set)\s+(?:(?:the\s+)?stock\s+(?:of\s+)?)?)?(?:SKU\s+)?([A-Z\d]+[-_][A-Z\d._/-]+)(?:\s+(?:by|to)\s+(\d+)(?:\s+units?)?)?$/i)
     const amountOnly = text.match(/^(?:by\s+|to\s+)?(\d+)(?:\s+units?)?$/i)

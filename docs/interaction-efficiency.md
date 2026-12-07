@@ -20,6 +20,17 @@ The manual report path selected the dashboard period, observed the failure analy
 
 In these trials, intent saved two recorded interactions on the compound report workflow. The direct UI finished faster in all five trials. Timings from a single Chrome run are descriptive.
 
+## Step 14 repeat trials
+
+The final production build was measured in Chrome with a local Express API and disposable MongoDB fixtures. Each trial started on Dashboard. The order task ended when the filtered workspace loaded, and the report task ended after a verified PDF was available. Intent trials waited for the persisted workflow acknowledgment. Login and setup were excluded. Three trials per path were run in alternating order.
+
+| Scenario | Manual interactions | Intent interactions | Manual median and range | Intent median and range |
+| --- | ---: | ---: | ---: | ---: |
+| Failed orders, last seven days | 3 | 3 | 113 ms (109–122) | 222 ms (213–223) |
+| Analyze failed orders and download PDF | 5 | 3 | 261 ms (249–297) | 266 ms (260–297) |
+
+The report path again used 40% fewer recorded interactions. These timings reflect the loopback environment and include the application’s verification work.
+
 ## Planner optimization
 
 The authenticated failed-order PDF workflow reused its verified failure analysis for report creation. Persisted metrics showed five candidate actions and four scheduled actions, a 20% action reduction. The estimated cost fell from 12 to 9, a 25% reduction. The removed action was a second `orders.analyzeFailures` read. Four actions completed and the persisted workflow duration was 3,593 ms. Workflow Details displays measured durations and count/cost calculations separately. Candidate counts reflect the chosen plan plus actual reused prerequisites. The planner evaluates bounded alternatives using registered costs.

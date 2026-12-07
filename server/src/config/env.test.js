@@ -45,6 +45,22 @@ describe('centralized environment configuration', () => {
     expect(() => loadConfig({ requireMongoUri: true })).toThrow('MONGODB_URI is required')
   })
 
+  it('requires an exact HTTPS frontend origin in production', () => {
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(() => loadConfig()).toThrow('CLIENT_URL')
+    vi.stubEnv('CLIENT_URL', 'https://demo.example/orders')
+    expect(() => loadConfig()).toThrow('CLIENT_URL')
+    vi.stubEnv('CLIENT_URL', 'https://demo.example/')
+    expect(loadConfig().clientUrl).toBe('https://demo.example')
+  })
+
+  it('accepts only a bounded reverse-proxy hop count', () => {
+    vi.stubEnv('TRUST_PROXY_HOPS', 'true')
+    expect(() => loadConfig()).toThrow('TRUST_PROXY_HOPS')
+    vi.stubEnv('TRUST_PROXY_HOPS', '2')
+    expect(loadConfig().trustProxyHops).toBe(2)
+  })
+
   it('rejects invalid database timeout or pool size', () => {
     vi.stubEnv('DB_SERVER_SELECTION_TIMEOUT_MS', '10')
     expect(() => loadConfig()).toThrow('DB_SERVER_SELECTION_TIMEOUT_MS')

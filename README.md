@@ -1,242 +1,89 @@
 # IntentFlow OS
 
-IntentFlow OS is an intent-based web navigation system that converts natural-language objectives into secure, verifiable application workflows. The project demonstrates the WebIntentOS problem statement for the Spectov Hackathon 2026.
+**Think it. Say it. Execute it.**
 
-- Hackathon: Spectov Hackathon 2026
-- Track: Web Development
-- Problem statement ID: SNH-WD-05
-- Tagline: Think it. Say it. Execute it.
+Spectov Hackathon 2026 · Web Development · **SNH-WD-05 WebIntentOS**
 
-## Technology stack
+IntentFlow OS turns natural-language objectives into verified operations in an authenticated business workspace. The conventional Dashboard, Orders, Inventory, and Reports interfaces stay available alongside Ask IntentFlow.
 
-- React, Vite, Tailwind CSS, React Router, Zustand
-- Express, MongoDB/Mongoose, JWT, Zod
-- Vitest and Supertest
-- Google GenAI SDK for later intent interpretation integration
+**Deployment status** · Hosting configuration is prepared. The public app and API URLs are pending deployment. See the [deployment guide](docs/deployment.md) and [source repository](https://github.com/SahilVijaySingh28/IntentFlow-OS).
 
-## Current development status
+## The problem and solution
 
-Open Ask IntentFlow, enter “Show failed orders from the last seven days,” and choose **Run objective**. IntentFlow opens Orders, applies the filters, and verifies the loaded result. **Preview plan** is available when you want to review the steps first. Stock and order changes require approval. Workflow Details shows progress and recovery, and Action History lists persisted events.
+A task such as analyzing failed orders and exporting a report can require several pages, duplicate filter choices, and an export. IntentFlow maps the objective to structured goals and builds a dependency plan from registered capabilities. It calls the same protected services as the manual UI, observes the resulting workspace, and records what happened.
 
-See [workflow recovery](docs/workflow-recovery.md), [Action History](docs/action-history.md), and [Chrome benchmarks](docs/interaction-efficiency.md).
+## Mandatory requirements
 
-The dashboard provides protected date-range analytics, previous-period comparisons, delivered-and-paid sales, order and payment distributions, failed-order analysis, inventory snapshots, historical top products and recent orders. Inventory supports URL-backed filters, optimistic stock mutations and selected-product comparison. Reports support sales, failed-order, inventory, low-stock and product-comparison snapshots with PDF export from the Reports workspace. Local interpretation works independently of Gemini.
+| Requirement | Implemented evidence |
+| --- | --- |
+| Intent interpretation | Deterministic local parser, optional Gemini fallback, validated goals and context |
+| Workflow generation | Dependency planning, scoped fact reuse, bounded cost-aware action selection |
+| Permission validation | Current-account permissions, resource ownership, whole-plan checks, version-bound confirmations |
+| Application and API execution | MongoDB-backed services, browser commands for navigation, filters, details, comparisons, and PDF export |
+| State verification | Backend result contracts and write read-back, browser route and data checks, authenticated acknowledgments |
+| Failure handling | Clarification, bounded read retries, safe resumption, stale-review renewal, uncertain-write inspection |
+| Action History | Persistent, filtered audit events, workflow timeline, and dependency graph |
 
-## Prerequisites
+## Try it
 
-- Node.js 20 or 22 LTS
-- npm 10 or newer
-- Git
-- A MongoDB Atlas M0 cluster for live verification
+1. Start the app locally or use the hosted evaluation URL when available. Sign in with the privately supplied synthetic manager account.
+2. Open **Ask IntentFlow** or press **Ctrl+K**. Enter `Show all failed orders` and choose **Run objective**. The workflow opens Orders with the verified filter.
+3. Enter `Analyze failed orders and generate a PDF report`. Open **View workflow details** to inspect the report steps, dependency graph, and history.
+4. In Inventory, select three products and enter `Compare these selected products`. Use **Preview plan** if you want to review before execution.
+5. For a sensitive demonstration on an approved disposable product, say `Increase the stock of this product by 50 units`. Review the exact change and approve it. For the read-only employee, the same operation is denied.
 
-## Install dependencies
+[Full demo guide](docs/demo-guide.md) · [Live browser evidence](docs/final-verification.md#authenticated-chrome) · [Action inventory](docs/action-registry.md)
 
-```powershell
-cd client
-npm install
+[Dashboard](docs/screenshots/02-dashboard.png) · [Ask IntentFlow](docs/screenshots/03-ask-intentflow.png) · [PDF report workspace](docs/screenshots/09-generated-report.png)
 
-cd ../server
-npm install
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["React workspace and browser runner"] -->|Objective and context| API["Express API and JWT/RBAC"]
+  API --> Intent["Local parser plus optional Gemini"]
+  Intent --> Planner["Goals and dependency planner"]
+  Planner --> Policy["Authorization and confirmation"]
+  Policy --> Engine["Execution and verification"]
+  Engine --> DB[("MongoDB Atlas")]
+  Engine -->|Registered browser command| Browser
+  Browser -->|State acknowledgment| API
+  Engine --> History["Workflow history and audit events"]
+  History --> DB
 ```
 
-## MongoDB Atlas setup
+The stack uses React, Vite, Tailwind CSS, React Router, Zustand, Axios, Recharts, jsPDF, Express, Mongoose, Zod, bcrypt, JWT, and the Google GenAI SDK. Tests use Vitest and Supertest. [Architecture, execution, and recovery diagrams](docs/architecture.md)
 
-1. Create or sign in to a MongoDB Atlas account.
-2. Create a project named `IntentFlow OS`.
-3. Create an M0 Free Tier cluster.
-4. Create a dedicated database user with access limited to the `intentflow_os` database when supported by your setup.
-5. Add only trusted development IP addresses to Network Access.
-6. Copy the MongoDB driver connection string.
-7. URL-encode reserved characters in the database username or password.
-8. Set `MONGODB_URI` in `server/.env`.
+## Local installation
 
-Example format, with placeholders only:
+Use Node.js 22 and npm 10. The release was tested with Node.js 22.17.1 and npm 10.9.2.
 
-```text
-mongodb+srv://<database-user>:<url-encoded-password>@<cluster-host>/intentflow_os
-```
-
-Do not paste credentials into chat or commit `server/.env`. The database may not appear in Atlas until a later step creates its first collection or document.
-
-## Environment configuration
-
-Copy `.env.example` files only if local environment files do not exist. Actual `.env` files are ignored by Git.
-
-Server variables:
-
-- `PORT=5000`
-- `NODE_ENV=development`
-- `CLIENT_URL=http://localhost:5173`
-- `MONGODB_URI=`
-- `MONGODB_DB_NAME=intentflow_os`
-- `DB_SERVER_SELECTION_TIMEOUT_MS=10000`
-- `DB_MAX_POOL_SIZE=10`
-- `DB_MIN_POOL_SIZE=0`
-- `SHUTDOWN_TIMEOUT_MS=10000`
-- `JWT_SECRET=`
-- `GEMINI_API_KEY=`
-- `GEMINI_ENABLED=false`
-- `GEMINI_MODEL=gemini-3.5-flash-lite`
-- `GEMINI_TIMEOUT_MS=10000`
-- `GEMINI_MAX_OUTPUT_TOKENS=1024`
-- `SEED_DEMO_USERS=false`
-- `SEED_ADMIN_PASSWORD=`
-- `SEED_MANAGER_PASSWORD=`
-- `SEED_EMPLOYEE_PASSWORD=`
-- `ALLOW_PRODUCTION_SEED=false`
-- `JWT_SECRET=`
-- `JWT_EXPIRES_IN=2h`
-- `JWT_ISSUER=intentflow-os`
-- `JWT_AUDIENCE=intentflow-os-api`
-- `BCRYPT_ROUNDS=12`
-- `ALLOW_PUBLIC_REGISTRATION=false`
-- `AUTH_RATE_LIMIT_WINDOW_MS=900000`
-- `AUTH_LOGIN_RATE_LIMIT_MAX=15`
-- `AUTH_REGISTER_RATE_LIMIT_MAX=5`
-
-Client variables:
-
-- `VITE_API_URL=http://localhost:5000/api`
-
-Never place credentials or secrets in `VITE_*` variables.
-
-## Start frontend
+Copy [server/.env.example](server/.env.example) to `server/.env` if one does not exist. Supply a MongoDB URI and private JWT secret before starting the server. Use [client/.env.example](client/.env.example) if the client needs a custom API address.
 
 ```powershell
-cd client
+cd server
+npm ci
 npm run dev
 ```
 
-Open http://localhost:5173.
-
-## Start backend
-
-Configure `MONGODB_URI`, then start the API:
-
-```powershell
-cd server
-npm run dev
-```
-
-The API waits for its initial MongoDB connection before listening for HTTP requests.
-
-## Verify MongoDB independently
-
-```powershell
-cd server
-npm run db:check
-```
-
-This command connects to the configured database, performs a lightweight ping, reports the configured database name, and disconnects safely.
-
-## Seed and inspect synthetic data
-
-```powershell
-cd server
-npm run db:seed
-npm run db:inspect
-```
-
-The seed is deterministic and repeatable. It uses stable seed identifiers and `$setOnInsert` upserts, so a repeated run does not create duplicate records or overwrite existing records. The seed writes 50 products, 40 customers and 300 synthetic orders. It creates no workflows, action logs or reports.
-
-Production seeding is rejected unless `ALLOW_PRODUCTION_SEED=true` and `MONGODB_DB_NAME=intentflow_os`. Demo users are disabled unless `SEED_DEMO_USERS=true`; when enabled, all three demo passwords must be explicitly configured and contain at least 12 characters.
-
-Do not run the seed script automatically during server startup.
-
-For schema relationships, validation rules, index strategy and synthetic data characteristics, see [docs/database-design.md](docs/database-design.md).
-
-For implementation details, see [docs/inventory-management.md](docs/inventory-management.md), [docs/report-generation.md](docs/report-generation.md), [docs/business-capabilities.md](docs/business-capabilities.md), [docs/action-registry.md](docs/action-registry.md), [docs/intent-interpretation.md](docs/intent-interpretation.md), [docs/workflow-planner.md](docs/workflow-planner.md), and [docs/execution-engine.md](docs/execution-engine.md).
-
-## Frontend architecture
-
-The React application uses React Router, Zustand, Axios and Tailwind CSS. It includes login, session restoration, protected and permission routes, responsive sidebar navigation, theme management, profile data, a future intent palette and development-stage business page shells.
+In a second terminal from the repository root:
 
 ```powershell
 cd client
-npm run test
-npm run lint
-npm run build
+npm ci
 npm run dev
 ```
 
-Frontend authentication tests use mocks and do not access MongoDB. For the frontend architecture, route hierarchy and session security decisions, see [docs/frontend-architecture.md](docs/frontend-architecture.md).
+Open [localhost:5173](http://localhost:5173). The local API listens on port 5000 by default. Use dedicated synthetic fixtures for write testing. Run the optional `db:seed` and `db:seed:users` scripts separately when initializing a new demo database. [Setup and environment reference](docs/deployment.md)
 
-## Authentication endpoints
+## Verification and performance
 
-- `POST /api/auth/register` - ordinary employee registration when public registration is enabled
-- `POST /api/auth/login` - active-account login with JWT access token
-- `GET /api/auth/me` - authenticated profile and current permissions
+- The compound failed-order PDF benchmark used **5 manual interactions and 3 intent interactions**. The planner separately reduced **5 candidate actions to 4** by reusing failure analysis. The direct UI finished faster on all five single-run timings. [Benchmark method and results](docs/interaction-efficiency.md)
+- Lazy workspace routes reduced the initial JavaScript chunk from **963.41 kB to about 409 kB**. Dashboard charts and the PDF exporter load with their respective workflows. [Measured build and test commands](docs/final-verification.md)
+- The isolated integration suite uses a disposable loopback MongoDB database. Running `npm test` in each package verifies the default suite. [Full verification record](docs/final-verification.md)
 
-Registration is disabled by default. Public registration cannot assign admin or manager roles. Authentication responses are not cached.
+## Security, limits, and future scope
 
-Logout is implemented on the frontend by clearing the access token because this step uses stateless JWT access tokens. Existing tokens remain valid until expiry or account deactivation/signing-secret change.
+Access tokens are kept in sessionStorage and expire. Logout clears the active browser session. Sensitive writes use optimistic record versions and server-side confirmation. Recovery preserves verified results and treats possible commits as uncertain. The audit trail records bounded events and is append-oriented at the application level.
 
-## Demo account provisioning
-
-Set `SEED_DEMO_USERS=true` and configure `SEED_ADMIN_PASSWORD`, `SEED_MANAGER_PASSWORD` and `SEED_EMPLOYEE_PASSWORD` privately in `server/.env`. Each password must meet the shared 12-character, 72-byte validation rules.
-
-```powershell
-cd server
-npm run db:seed:users
-```
-
-This command creates only the reserved admin, manager and employee demo accounts. It does not reseed business data or overwrite existing passwords or roles.
-
-Do not put demo passwords or JWT secrets in the public README or `VITE_*` frontend variables.
-
-For authentication flows and permissions, see [docs/authentication-and-authorization.md](docs/authentication-and-authorization.md).
-
-## API endpoints
-
-- `GET /` - API running status
-- `GET /api/health` - Express liveness; does not depend on MongoDB
-- `GET /api/ready` - Database readiness; returns 503 when MongoDB is unavailable
-- `GET /api/dashboard/overview` - Protected database-backed analytics overview; requires `dashboard:read`
-- `GET /api/orders` - Protected paginated order search and filters; requires `orders:read`
-- `GET /api/orders/:id` - Protected order details; requires `orders:read`
-- `PATCH /api/orders/:id/status` - Authorized fulfillment status update; requires `orders:update`
-- `POST /api/orders/:id/cancel` - Administrator cancellation; requires `orders:cancel`
-- `GET /api/products` - Inventory listing and filters; requires `inventory:read`
-- `GET /api/products/:id` - Sanitized product details; requires `inventory:read`
-- `POST /api/products/compare` - Two-to-five product comparison; requires `inventory:read` and `inventory:compare`
-- `PATCH /api/products/:id/stock` - Optimistic stock mutation; requires `inventory:update`
-- `POST /api/reports/generate` - Generate a stored report snapshot; requires `reports:generate`
-- `GET /api/reports` - List authorized reports; requires own-report or cross-user report permission
-- `GET /api/reports/:id` - Retrieve an authorized report; rechecks ownership and permissions
-- `POST /api/intents/interpret` - Interpret a natural-language objective without executing business mutations; requires `intents:execute`
-- `GET /api/intents/capabilities` - Return sanitized registered action metadata; requires `intents:execute`
-- `POST /api/workflows/start` — Plan and automatically run an eligible objective, or request a preview
-- `POST /api/workflows/:id/clarify` — Answer a question on an existing workflow
-- `POST /api/workflows/:id/resume` — Resume recoverable steps or renew a stale confirmation
-- `GET /api/workflows/:id/reconciliation` — Inspect an uncertain write and the current record
-- `GET /api/audit` — List authorized persisted action events
-- `POST /api/workflows/plan` - Generate and persist a validated executable workflow; requires `intents:execute`
-- `GET /api/workflows` - List authorized workflows
-- `GET /api/workflows/:id` - Retrieve authorized workflow details
-- `POST /api/workflows/:id/confirm` - Approve or reject exact server confirmation
-- `POST /api/workflows/:id/execute` - Atomically start or continue a workflow
-- `POST /api/workflows/:id/cancel` - Prevent unstarted workflow steps from executing
-- `POST /api/workflows/:id/steps/:stepId/acknowledge` - Record verified browser state or a browser failure
-- `POST /api/workflows/:id/steps/:stepId/claim` - Reserve a PDF download attempt
-
-See [frontend workflow execution](docs/frontend-workflow-execution.md) for context capture, workspace verification and demonstrations.
-
-Dashboard ranges are `today`, `yesterday`, `last_7_days`, `last_30_days`, `last_90_days`, `this_month`, `last_month`, `all_time`, and `custom`. Custom ranges use `startDate=YYYY-MM-DD` and `endDate=YYYY-MM-DD`.
-
-Realized sales means delivered and paid orders, attributed to `completedAt`, and measured in integer paise using `totalAmountPaise`. Inventory health is a current snapshot: active products with stock greater than reorder level are healthy, stock greater than zero and less than or equal to reorder level is low, and stock equal to zero is out of stock.
-
-## Database troubleshooting
-
-- Missing URI: add `MONGODB_URI` to `server/.env`.
-- Authentication failure: verify the database username, password, URL encoding and database access.
-- Connection timeout: verify the cluster state, Network Access IP list, DNS and internet access.
-- Invalid URI: use `mongodb://` or `mongodb+srv://` syntax.
-- Frontend database status unknown: the backend may be unreachable.
-
-## Security considerations
-
-- Atlas credentials remain outside Git and the browser bundle.
-- Restrict Atlas Network Access to trusted addresses.
-- Use a dedicated database user rather than Atlas account credentials.
-- Health logs avoid connection strings and credentials.
-- Readiness responses do not expose topology or database errors.
+Coverage is limited to registered application actions and supported wording. Gemini availability depends on configuration and quota. The demo uses shared synthetic data. Free hosting can have cold starts, and the current API executes workflows in process. PDF verification confirms that the browser initiated a download. Customer CRUD, payments, refunds, external fulfillment, and unrestricted execution are outside this release. Future work could add stronger token revocation, durable attempt receipts, and background execution. [Detailed limitations](docs/final-verification.md#known-limitations)

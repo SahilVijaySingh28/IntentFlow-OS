@@ -11,7 +11,7 @@
 ## Scope and Product Boundaries
 
 - Implement one explicitly requested numbered step at a time, in the established order.
-- Steps 6, 7, 8, 9, 10 and 11 are completed. The next authorized scope is browser-side workflow command execution and acknowledgment, only after an explicit numbered prompt.
+- Steps 6–13 and the Step 14 local release are complete. Use the current verification and deployment docs for hosting status. Publishing, cloud account actions, and submission require their own authorization.
 - Do not silently remove, simplify, reorder, or replace planned product features.
 - Do not add business modules, analytics, report functionality, Gemini calls, action registry, or workflow execution when the authorized task is context documentation only or limited to an earlier step.
 - Preserve the existing React/Vite SPA, Express/Mongoose backend, MongoDB Atlas data, JWT/RBAC decisions, and separate client/server packages unless the user explicitly approves an architecture change.

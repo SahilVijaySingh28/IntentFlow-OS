@@ -1,13 +1,13 @@
 import { getAction } from './actionRegistry.js'
 import { validateWorkflowPlan } from './workflowValidator.js'
+import { isRestrictedObjective, reportRequestClause } from './objectivePolicy.js'
 
 export const MAX_REPLANS = 2
 export const MAX_RESUMES = 3
 export const MAX_INLINE_RETRIES = 4
 
 export function explicitlyRequestsReport(objective) {
-  if (/\b(?:don't|do\s+not|never|without|instead\s+of|avoid|stop)\b/i.test(objective)) return false
-  return /\b(?:generate|create|make|prepare|produce|build|save|export)\b[^.!?]*\breport\b/i.test(objective)
+  return Boolean(reportRequestClause(objective))
 }
 
 export function chooseExecutionMode(plan, objective) {
@@ -16,7 +16,7 @@ export function chooseExecutionMode(plan, objective) {
   const actions = orderedStepIds.map((id) => getAction(steps.get(id).actionId))
   const firstCreation = actions.findIndex(({ risk }) => risk === 'persistent_creation')
   const lastSensitive = actions.findLastIndex(({ risk }) => risk === 'sensitive_mutation')
-  if (lastSensitive >= 0 && /\b(?:don't|do\s+not|never|negate)\b/i.test(objective)) {
+  if (lastSensitive >= 0 && isRestrictedObjective(objective)) {
     return { mode: 'restricted', message: 'Specify the sensitive change you want to review.' }
   }
   if (firstCreation >= 0 && !explicitlyRequestsReport(objective)) {

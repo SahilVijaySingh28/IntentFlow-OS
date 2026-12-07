@@ -11,6 +11,14 @@ import WorkflowPanel from './WorkflowPanel.jsx'
 import { captureApplicationContext } from '../../stores/contextStore.js'
 import { useAuthStore } from '../../stores/authStore.js'
 
+const examples = [
+  { text: 'Show all failed orders', permissions: ['orders:read'] },
+  { text: 'Find products that require restocking', permissions: ['inventory:read'] },
+  { text: 'Compare these selected products', permissions: ['inventory:read', 'inventory:compare'], selection: true },
+  { text: 'Analyze failed orders and generate a PDF report', permissions: ['orders:read', 'reports:generate', 'reports:read_own', 'reports:download'] },
+  { text: 'Increase the stock of this product by 5 units', permissions: ['inventory:read', 'inventory:update'], product: true },
+]
+
 export default function IntentCommandBar() {
   const open = useUiStore((state)=>state.intentPaletteOpen)
   const setOpen = useUiStore((state)=>state.setIntentPaletteOpen)
@@ -32,6 +40,7 @@ export default function IntentCommandBar() {
   const refresh = useWorkflowStore((state) => state.refresh)
   const userId = useAuthStore((state) => state.user?.id ?? state.user?._id)
   const inputRef = useRef(null)
+  const dialogRef = useRef(null)
 
   useEffect(() => {
     function shortcut(event) { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k') { event.preventDefault(); if(hasPermission('intents:execute')) setOpen(true) } }
@@ -40,10 +49,31 @@ export default function IntentCommandBar() {
   }, [hasPermission, setOpen])
 
   useEffect(() => {
-    if (open) { inputRef.current?.focus(); document.body.style.overflow = 'hidden' }
-    function escape(event) { if(event.key==='Escape') setOpen(false) }
-    window.addEventListener('keydown',escape)
-    return () => { window.removeEventListener('keydown',escape); document.body.style.overflow='' }
+    if (!open) return
+    const previousFocus = document.activeElement
+    inputRef.current?.focus()
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    function handleDialogKeys(event) {
+      if (event.key === 'Escape') setOpen(false)
+      if (event.key !== 'Tab' || !dialogRef.current) return
+      const focusable = Array.from(dialogRef.current.querySelectorAll('button:not(:disabled), input:not(:disabled), a[href], summary'))
+        .filter((control) => control.getClientRects().length)
+      const first = focusable[0]
+      const last = focusable.at(-1)
+      const boundary = event.shiftKey ? first : last
+      if (boundary && document.activeElement === boundary) {
+        event.preventDefault()
+        const destination = event.shiftKey ? last : first
+        destination.focus()
+      }
+    }
+    window.addEventListener('keydown', handleDialogKeys)
+    return () => {
+      window.removeEventListener('keydown', handleDialogKeys)
+      document.body.style.overflow = previousOverflow
+      if (previousFocus?.isConnected) previousFocus.focus()
+    }
   }, [open,setOpen])
 
   function contextSnapshot() {
@@ -57,13 +87,17 @@ export default function IntentCommandBar() {
   }
 
   if(!open || !hasPermission('intents:execute')) return null
+  const visibleExamples = examples.filter(({ permissions, selection, product }) => permissions.every(hasPermission) &&
+    (!selection || location.pathname === '/inventory' && selectedProductIdsSet.size >= 2) &&
+    (!product || location.pathname === '/inventory' && new URLSearchParams(location.search).has('productId')))
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/70 px-4 pt-[12vh] backdrop-blur-sm" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)setOpen(false)}}>
-      <section role="dialog" aria-modal="true" aria-labelledby="intent-title" className="max-h-[82vh] w-full max-w-xl overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card)] shadow-2xl">
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="intent-title" className="max-h-[82dvh] w-full max-w-xl overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card)] shadow-2xl">
         <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3"><Sparkles className="h-5 w-5 text-indigo-500"/><div className="min-w-0 flex-1"><h2 id="intent-title" className="text-sm font-semibold">Intent command</h2><p className="text-xs text-[var(--text-muted)]">Describe the task you want to run</p></div><button type="button" onClick={()=>setOpen(false)} className="grid h-8 w-8 place-items-center rounded-md hover:bg-[var(--hover)]" aria-label="Close"><X className="h-4 w-4"/></button></div>
         <form className="p-4" onSubmit={(event) => { event.preventDefault(); submitWorkflow() }}><label htmlFor="intent-input" className="sr-only">What would you like to accomplish?</label><div className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3"><Command className="h-4 w-4 text-[var(--text-muted)]"/><input ref={inputRef} id="intent-input" value={objective} onChange={(event)=>setObjective(event.target.value)} maxLength={1000} placeholder="What would you like to accomplish?" className="h-12 min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
-          <div className="mt-3 flex flex-wrap gap-2">{['Show failed orders','Find low-stock products','Compare selected products','Generate a sales report'].map((example)=><button type="button" key={example} onClick={()=>setObjective(example)} className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-xs text-[var(--text-muted)] hover:text-[var(--text)]">{example}</button>)}</div>
+          <div className="mt-3 flex flex-wrap gap-2">{visibleExamples.map(({ text }) => <button type="button" key={text} onClick={() => setObjective(text)} className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-left text-xs text-[var(--text-muted)] hover:text-[var(--text)]">{text}</button>)}</div>
+          <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">Run objective starts permitted steps and pauses for approval when required. Preview plan lets you review the steps first.</p>
           {!outcome?.workflow && <IntentResultPanel result={outcome?.interpretation} />}
           {outcome?.status === 'permission_denied' && <p role="alert" className="mt-3 text-sm text-red-500">Workflow denied. Missing {(outcome.permissionIssues || []).flatMap((issue) => issue.missingPermissions).join(', ')}.</p>}
           {outcome?.status === 'restricted' && <p role="alert" className="mt-3 text-sm text-red-500">{outcome.message || outcome.workflow?.error?.message || 'This combination cannot run as one workflow.'}</p>}

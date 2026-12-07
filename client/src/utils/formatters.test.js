@@ -11,6 +11,11 @@ describe('dashboard formatters', () => {
     expect(formatDate('2026-12-01T18:30:00.000Z', { month: 'short', day: 'numeric' })).toBeTruthy()
   })
 
+  it('keeps compact currency chart ticks distinct across fractional lakh values', () => {
+    expect(formatPaise(18_000_000, { compact: true })).toBe('₹1.8L')
+    expect(formatPaise(24_000_000, { compact: true })).toBe('₹2.4L')
+  })
+
   it('returns a safe fallback for invalid dates', () => {
     expect(formatDate('invalid')).toBe('—')
   })

@@ -55,6 +55,18 @@ describe('authentication store', () => {
     expect(sessionStorage.getItem('intentflow.accessToken')).toBeNull()
   })
 
+  it('restores a session on retry after an unavailable backend and retains the token', async () => {
+    await useAuthStore.getState().initializeAuth()
+    sessionStorage.setItem('intentflow.accessToken', 'session-fixture')
+    authServiceMock.getCurrentUser.mockRejectedValueOnce({ response: { status: 503 } })
+      .mockResolvedValueOnce({ id: '1', role: 'employee', permissions: ['orders:read'] })
+    await useAuthStore.getState().initializeAuth()
+    expect(useAuthStore.getState().sessionStatus).toBe('network-error')
+    expect(sessionStorage.getItem('intentflow.accessToken')).toBe('session-fixture')
+    await useAuthStore.getState().initializeAuth()
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+  })
+
   it('logout clears user permissions and credential state', () => {
     sessionStorage.setItem('intentflow.accessToken', 'test-token')
     useAuthStore.setState({ user: { id: '1' }, permissions: ['orders:read'], isAuthenticated: true })

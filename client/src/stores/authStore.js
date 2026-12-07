@@ -77,15 +77,15 @@ export const useAuthStore = create((set, get) => ({
 
   initializeAuth: () => {
     if (initializationPromise) return initializationPromise
+    const token = getStoredToken()
+    if (!token) {
+      set({ user: null, permissions: [], isAuthenticated: false, isInitializing: false, sessionStatus: 'unauthenticated', error: null })
+      return Promise.resolve()
+    }
+    const sequence = loginSequence
+    set({ isInitializing: true, sessionStatus: 'checking', error: null })
 
     initializationPromise = (async () => {
-      const token = getStoredToken()
-      const sequence = loginSequence
-      if (!token) {
-        set({ user: null, permissions: [], isAuthenticated: false, isInitializing: false, sessionStatus: 'unauthenticated', error: null })
-        return
-      }
-
       try {
         const user = await authService.getCurrentUser()
         if (sequence !== loginSequence || token !== getStoredToken()) return

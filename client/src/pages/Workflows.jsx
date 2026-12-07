@@ -127,7 +127,7 @@ function WorkflowHistory() {
       {error && <p role="alert" className="text-sm text-red-500">{error.message}</p>}
       {!data && !error && <p role="status" className="text-sm">Loading workflows…</p>}
       {data && <article className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--card)]">
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="bg-[var(--surface)] text-xs text-[var(--text-muted)]">
               <tr>{['Objective', 'Status', 'Steps', 'Created', 'Execution time'].map((title) => <th key={title} className="px-4 py-3">{title}</th>)}<th><span className="sr-only">Actions</span></th></tr>

@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: intentflow-os-api
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: '22.x'
+      - key: CLIENT_URL
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGODB_DB_NAME
+        value: intentflow_os
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ALLOW_PUBLIC_REGISTRATION
+        value: 'false'
+      - key: SEED_DEMO_USERS
+        value: 'false'
+      - key: ALLOW_PRODUCTION_SEED
+        value: 'false'
+      - key: GEMINI_ENABLED
+        value: 'false'
