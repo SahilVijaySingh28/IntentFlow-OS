@@ -4,7 +4,7 @@
 
 IntentFlow OS is a natural-language business workspace built for the **Spectov Hackathon 2026**, problem **SNH-WD-05: WebIntentOS**. A user can work manually in Orders, Inventory, Customers, Analytics, and Reports, or describe an objective in **Ask IntentFlow**. The app interprets supported language, plans registered actions, checks permissions, executes real application operations, verifies the result, and records what happened.
 
-> **Status on December 8, 2026:** A locally tested release candidate exists on `feature/extended-intentflow`. It has **not** been pushed, publicly deployed, or submitted. Public URLs and hosted verification remain pending. The stable `main` checkpoint is `889d71b`. No live Gemini call is required for the core demo.
+> **Deployment status on December 8, 2026:** The release candidate was merged into GitHub `main` through pull request #1. The [public frontend](https://intent-flow-os.vercel.app/login) and [Render API](https://intentflow-os.onrender.com/api/health) are online. Public HTTP, database readiness, and exact-origin CORS checks pass. Authenticated browser workflows and official hackathon submission are **not yet verified**. Gemini is optional and disabled in the prepared Render configuration.
 
 ## The problem and the solution
 
@@ -174,7 +174,9 @@ Run commands from their package directories.
 
 The full isolated backend suite needs `STEP11_TEST_MONGODB_URI` pointing to a disposable local database. Do **not** point it to the ordinary demo database; integration tests create and clean up records.
 
-**Last local result, December 8, 2026:** 255/255 backend tests passed with disposable MongoDB, 50/50 frontend tests passed, frontend lint/build passed, and both audits reported zero vulnerabilities. The ordinary synthetic database passed connectivity and read-only inspection: 3 users, 50 products, 40 customers, 300 orders, 87 workflows, 982 action logs, and 9 reports. Local API `/api/health` and `/api/ready` returned 200. A built Vite preview served SPA routes and proxied `/api/health`; configured-origin CORS was allowed and an unrelated origin was not. The final initial JS chunk was 430.08 kB (138.13 kB gzip). These are local results, **not** hosted or current authenticated-browser proof.
+**Last local result, December 8, 2026:** 255/255 backend tests passed with disposable MongoDB, 50/50 frontend tests passed, frontend lint/build passed, and both audits reported zero vulnerabilities. The ordinary synthetic database passed connectivity and read-only inspection: 3 users, 50 products, 40 customers, 300 orders, 87 workflows, 982 action logs, and 9 reports. Local API `/api/health` and `/api/ready` returned 200. A built Vite preview served SPA routes and proxied `/api/health`; configured-origin CORS was allowed and an unrelated origin was not. The final initial JS chunk was 430.08 kB (138.13 kB gzip).
+
+**Hosted HTTP checks, December 8, 2026:** The Vercel `/login` route returned HTTP 200. Its built JavaScript points to `https://intentflow-os.onrender.com/api`. Render `/api/health` returned HTTP 200, `/api/ready` returned HTTP 200 with `database.status=connected`, and an OPTIONS preflight from `https://intent-flow-os.vercel.app` returned HTTP 204 with that exact `Access-Control-Allow-Origin`. These checks establish routing, configuration, and database connectivity; they do not establish that login, authorized workflows, downloads, or browser state verification succeed on the hosted app.
 
 Earlier authenticated Chrome demonstrations verified filtered orders, product comparison, a PDF download, stock preview/recovery, employee denial, workflow graph, and Action History on prior builds. [Screenshots: login](docs/screenshots/01-login.png) · [Dashboard](docs/screenshots/02-dashboard.png) · [Ask IntentFlow](docs/screenshots/03-ask-intentflow.png) · [Workflow timeline](docs/screenshots/08-workflow-timeline.png) · [Action History](docs/screenshots/10-action-history.png). Fresh current-build and hosted screenshots remain to be captured.
 
@@ -201,19 +203,18 @@ The manual UI had lower latency in those recorded trials. In the failed-order PD
 
 A short submission video can use the same sequence. Provide the verified public app URL and manager/employee credentials privately only after hosted testing. Do not describe the project as submitted until the actual submission is complete.
 
-## Deployment when ready
+## Public deployment and remaining checks
 
-Deployment is intentionally deferred. [render.yaml](render.yaml) prepares the Express API; [client/vercel.json](client/vercel.json) prepares the Vite SPA. The intended hosting layout is **GitHub source → Render API + Vercel frontend → MongoDB Atlas**. The blueprint disables Gemini and automatic seeding.
+GitHub `main` contains the release candidate. The [Vercel frontend](https://intent-flow-os.vercel.app/login) and [Render API](https://intentflow-os.onrender.com/api/health) are publicly reachable, and the API reports its MongoDB connection ready. [render.yaml](render.yaml) records the prepared API settings and [client/vercel.json](client/vercel.json) records the SPA build and rewrite. The Render service was configured through its Web Service form. The frontend build uses `VITE_API_URL=https://intentflow-os.onrender.com/api`; Render permits `CLIENT_URL=https://intent-flow-os.vercel.app`. Gemini and automatic seeding were disabled in the prepared configuration; check the actual Render dashboard values before relying on those settings.
 
-1. Authorize and push the reviewed release commit to the existing GitHub repository while keeping its visibility unchanged.
-2. Create a Render web service from `render.yaml` or match its settings: root `server`, Node 22, `npm ci --omit=dev`, `npm start`, and health path `/api/health`. Configure private `MONGODB_URI`, exact HTTPS `CLIENT_URL`, and generated `JWT_SECRET`. Let Render supply `PORT`.
-3. In Atlas, allowlist only the actual Render outbound addresses and required administrator addresses. Use a database user scoped to the synthetic demo database and keep TLS enabled.
-4. Create a Vercel project from the same repository with root `client`, Node 22, `npm ci`, `npm run build`, output `dist`, and the tracked SPA rewrite. Set `VITE_API_URL` to the actual Render HTTPS URL with one `/api` suffix. Keep `VITE_ALLOW_PUBLIC_REGISTRATION=false`.
-5. Set Render `CLIENT_URL` to the final Vercel HTTPS **origin** with no path. If the Vercel domain changes, update this value. The Vercel production build rejects an absent, malformed, non-HTTPS, or localhost API URL.
-6. Confirm evaluation users exist in the selected database. Provision a new demo database separately using the guarded seed scripts only when authorized.
-7. Run hosted smoke checks: API health and readiness; exact-origin CORS; manager login, reload, and direct workspace routes; a report and persisted workflow; employee write denial; a clarification; browser back/forward; PDF/CSV export where applicable; and a post-idle visit. If Gemini is intentionally enabled, test it within the approved quota. Capture fresh screenshots and provide judge access privately.
+Before sharing the app as a verified hackathon submission:
 
-No hosting account, public URL, paid service, or official submission is claimed here. Render/Vercel/Atlas settings and quotas must be confirmed in the owner's accounts at deployment time.
+1. Confirm manager and employee evaluation accounts exist in the selected Atlas database. Supply credentials only through a private evaluation channel.
+2. Sign in as manager on the hosted frontend, reload, and open Dashboard, Orders, Inventory, Customers, Analytics, Reports, Workflows, Action History, and Profile directly. Test browser back and forward.
+3. Run a filtered-order workflow, a multi-step PDF report workflow, a product comparison, and one clarification. Confirm persisted step evidence, downloads, and Action History. Use a designated disposable record for any confirmed write.
+4. Sign in as employee and verify a restricted stock update is denied. Check role-sensitive page access and ownership.
+5. Revisit the site after Render's free-service idle period and check session recovery. Capture fresh screenshots or video from the hosted version.
+6. Finalize the submission with the actual frontend URL and privately supplied judge credentials. Do not claim official submission until it is completed.
 
 ## Limits and deferred scope
 
@@ -223,6 +224,6 @@ No hosting account, public URL, paid service, or official submission is claimed 
 - The API executes workflows in process. The demo is not a distributed worker platform. Missing evidence after an interrupted write stays uncertain.
 - The synthetic dataset represents recorded business facts. Real payment, refund, fulfillment, and external CRM integrations are outside this hackathon demo.
 - Saved workflows, reusable templates, favourites, undo/compensating actions, and voice input were deliberately deferred.
-- The exact candidate has passed automated and local HTTP checks but lacks fresh authenticated browser regression and hosted smoke results. Public release and submission remain pending.
+- The public app and API pass basic hosted HTTP, database-readiness, and CORS checks. Authenticated hosted workflows, downloads, account switching, and the official submission remain unverified.
 
-Source repository: <https://github.com/SahilVijaySingh28/IntentFlow-OS>. The extended release candidate remains local until a push is authorized.
+Source repository: <https://github.com/SahilVijaySingh28/IntentFlow-OS>. GitHub `main` includes the extended release candidate through pull request #1.
