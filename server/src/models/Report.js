@@ -20,10 +20,13 @@ const reportSchema = new mongoose.Schema({
   format: { type: String, required: true, enum: REPORT_FORMATS },
   generatedAt: Date,
   error: { type: mongoose.Schema.Types.Mixed, validate: boundedDataValidator },
+  workflowReceipt: { type: mongoose.Schema.Types.Mixed,
+    validate: { validator: (value) => isJsonCompatible(value, 2048), message: 'Report workflow receipt exceeds the supported size' } },
 }, { timestamps: true, collection: 'reports' })
 
 reportSchema.index({ userId: 1, createdAt: -1 })
 reportSchema.index({ workflowId: 1 })
 reportSchema.index({ reportType: 1, createdAt: -1 })
+reportSchema.index({ 'workflowReceipt.operationId': 1 }, { unique: true, partialFilterExpression: { 'workflowReceipt.operationId': { $type: 'string' } } })
 
 export default mongoose.models.Report || mongoose.model('Report', reportSchema)

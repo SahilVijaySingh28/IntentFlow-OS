@@ -1,8 +1,18 @@
 import crypto from 'node:crypto'
+import { evaluateCondition } from './conditions.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { classifyExecutionError } from './executionErrors.js'
 import { MAX_INLINE_RETRIES } from './executionPolicy.js'
 import Workflow from '../models/Workflow.js'
+import Product from '../models/Product.js'
+import Order from '../models/Order.js'
+import Customer from '../models/Customer.js'
+import Report from '../models/Report.js'
+import { stockOperationIdentity, workflowOperationIdentity, operationRequestHash } from './operationIdentity.js'
+import { getOrderById } from '../services/order.service.js'
+import { getCustomerById } from '../services/customer.service.js'
+import { serializeReport } from '../services/report.service.js'
+import { runBoundedRead } from './readConcurrency.js'
 import { getAction } from './actionRegistry.js'
 import { evaluateWorkflowPermissions, reloadWorkflowUser } from './permissionEngine.js'
 import { resolveStepParameters, validateWorkflowPlan } from './workflowValidator.js'
@@ -26,7 +36,7 @@ function terminalize(workflow, status) {
 
 function writeReceipt(parameters) {
   return Object.fromEntries(Object.entries(parameters).filter(([key]) =>
-    ['productId', 'orderId', 'expectedVersion', 'operation', 'quantity', 'status', 'reportType', 'format', 'filters'].includes(key)))
+    ['productId', 'orderId', 'customerId', 'customerCode', 'expectedVersion', 'operation', 'quantity', 'status', 'reportType', 'format', 'filters'].includes(key)))
 }
 
 export async function executeWorkflow(workflowId, auth, planVersion) {
@@ -118,16 +128,70 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
       await audit({ actionId: 'workflow', eventType: 'permission_denied', status: 'denied', permissionDecision: permissions }, current)
       throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The current account cannot perform every action in this workflow.')
     }
-    for (const id of validation.orderedStepIds) {
+    const prefetched = new Map()
+    async function launchReadyReadBatch(startIndex) {
+      const prepared = []
+      for (const candidateId of validation.orderedStepIds.slice(startIndex)) {
+        const step = actionOrder.get(candidateId)
+        if (prepared.length === 3 || step.status !== 'pending' || step.condition || step.executionTarget !== 'backend' ||
+            step.mutatesState || step.requiresConfirmation || !step.dependsOn.every((dependency) => verified.has(dependency))) break
+        const action = getAction(step.actionId)
+        if (!action) break
+        const actor = await freshAuth()
+        if (!evaluateWorkflowPermissions([step], actor).allowed) break
+        let parameters
+        try { parameters = resolveStepParameters(step, verified) } catch { break }
+        prepared.push({ step, action, actor, parameters })
+      }
+      if (prepared.length > 1) {
+        for (const { step } of prepared) {
+          step.status = 'running'
+          step.attempts += 1
+          step.startedAt = new Date()
+        }
+        workflow.leaseUntil = leaseDeadline()
+        await workflow.save()
+        await checkExecutionClaim()
+        for (const { step, action, actor } of prepared) {
+          await audit({ stepId: step.stepId, actionId: action.id, eventType: 'action_started',
+            status: 'started', attempt: step.attempts }, actor)
+        }
+        let activeReads = 0
+        for (const { step, action, actor, parameters } of prepared) {
+          const startedMs = performance.now()
+          const promise = runBoundedRead(async () => {
+            activeReads += 1
+            workflow.metrics.maxObservedReadConcurrency = Math.max(workflow.metrics.maxObservedReadConcurrency || 0, activeReads)
+            try { return await action.handler(parameters, { ...actor, executionId, stepId: step.stepId }) }
+            finally { activeReads -= 1 }
+          }).then((value) => ({ ok: true, value }), (error) => ({ ok: false, error }))
+          prefetched.set(step.stepId, { promise, startedMs })
+        }
+      }
+    }
+    for (const [index, id] of validation.orderedStepIds.entries()) {
       const step = actionOrder.get(id)
-      if (step.status === 'completed') continue
+      if (step.status === 'completed' || (step.status === 'skipped' && step.resultSummary?.condition?.met === false)) continue
+      if (!prefetched.has(id) && step.status === 'pending') await launchReadyReadBatch(index)
       workflow.currentStepId = id
-      const stepStart = performance.now()
+      const stepStart = prefetched.get(id)?.startedMs ?? performance.now()
       const action = getAction(step.actionId)
       let dispatched = false
       let verifying = false
       let persisted = false
       try {
+        if (step.condition) {
+          const evaluation = evaluateCondition(step.condition.predicate, verified.get(step.condition.fromStep))
+          step.resultSummary = { ...step.resultSummary, condition: evaluation }
+          await audit({ stepId: id, actionId: action.id, eventType: 'state_verified', status: 'completed',
+            outputSummary: { condition: evaluation } })
+          if (!evaluation.met) {
+            step.status = 'skipped'
+            step.completedAt = new Date()
+            await workflow.save()
+            continue
+          }
+        }
         if (!step.dependsOn.every((dependency) => verified.has(dependency))) throw new AppError(409, 'MISSING_DEPENDENCY_RESULT', 'A required dependency has no verified result.')
         await checkExecutionClaim()
         let current = await freshAuth()
@@ -142,7 +206,7 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
           step.status = 'awaiting_client'
           step.startedAt = new Date()
           step.attempts += 1
-          step.resultSummary = { pendingCommand: issueBrowserCommand(step, parameters, workflow.referenceTime), verified: false }
+          step.resultSummary = { ...step.resultSummary, pendingCommand: issueBrowserCommand(step, parameters, workflow.referenceTime), verified: false }
           workflow.status = 'awaiting_client'
           await audit({ stepId: id, actionId: action.id, eventType: 'action_started', status: 'started', attempt: step.attempts }, current)
           await audit({ stepId: id, actionId: action.id, eventType: 'frontend_command_issued', status: 'started', outputSummary: { command: step.resultSummary.pendingCommand.command } }, current)
@@ -172,20 +236,28 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
             current = await freshAuth()
             if (!evaluateWorkflowPermissions([step], current).allowed) throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'Permission changed before this action ran.')
           }
-          step.status = 'running'
-          step.nextRetryAt = undefined
-          step.attempts += 1
-          step.startedAt ??= new Date()
-          if (action.mutatesState) step.writeAttempt = writeReceipt(parameters)
-          workflow.leaseUntil = leaseDeadline()
-          await workflow.save()
-          await stepAudit({ eventType: retry ? 'action_retried' : 'action_started', status: 'started', inputSummary: action.mutatesState ? step.writeAttempt : {} })
-          await checkExecutionClaim()
-          dispatched = true
-          try {
-            output = await action.handler(parameters, current)
-            break
-          } catch (error) {
+          let attemptedError
+          if (prefetched.has(id) && !retry) {
+            dispatched = true
+            const attempt = await prefetched.get(id).promise
+            if (attempt.ok) { output = attempt.value; break }
+            attemptedError = attempt.error
+          } else {
+            step.status = 'running'
+            step.nextRetryAt = undefined
+            step.attempts += 1
+            step.startedAt ??= new Date()
+            if (action.mutatesState) step.writeAttempt = writeReceipt(parameters)
+            workflow.leaseUntil = leaseDeadline()
+            await workflow.save()
+            await stepAudit({ eventType: retry ? 'action_retried' : 'action_started', status: 'started', inputSummary: action.mutatesState ? step.writeAttempt : {} })
+            await checkExecutionClaim()
+            dispatched = true
+            try { output = await action.handler(parameters, { ...current, executionId, stepId: id }); break }
+            catch (error) { attemptedError = error }
+          }
+          {
+            const error = attemptedError
             const failure = classifyExecutionError(error, { action, phase: 'dispatched' })
             const retryCount = workflow.metrics.retryCount || 0
             if (failure.recovery !== 'retry_read' || step.attempts >= step.maxAttempts || retryCount >= MAX_INLINE_RETRIES) throw error
@@ -208,7 +280,7 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
 
         step.status = 'completed'
         step.completedAt = completedAt
-        step.resultSummary = verification
+        step.resultSummary = { ...step.resultSummary, ...verification }
         workflow.stepResults = results
         workflow.completedSteps += 1
         if (action.requiresConfirmation) workflow.confirmation = { ...workflow.confirmation, status: 'consumed' }
@@ -283,10 +355,108 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
   return workflow
 }
 
+async function recoverRecordReceipt(workflow, active) {
+  if (!active?.writeAttempt || !['orders.cancel', 'orders.updateStatus', 'customers.create', 'customers.update',
+    'customers.updateStatus', 'reports.generate'].includes(active.actionId)) return null
+  try {
+    const actor = { ...await reloadWorkflowUser({ userId: String(workflow.userId) }),
+      workflowId: String(workflow._id), workflowReferenceTime: workflow.referenceTime, stepId: active.stepId }
+    if (!evaluateWorkflowPermissions([active], actor).allowed) return null
+    const verified = new Map(workflow.plan.filter((step) => step.status === 'completed' && workflow.stepResults[step.stepId]?.verification?.verified)
+      .map((step) => [step.stepId, workflow.stepResults[step.stepId].result]))
+    const parameters = resolveStepParameters(active, verified)
+    let record, receipt, output, requestHash
+    if (active.actionId.startsWith('orders.')) {
+      const { orderId, ...input } = parameters
+      record = await Order.findById(orderId)
+      receipt = record?.lastWorkflowReceipt
+      requestHash = operationRequestHash(input)
+      if (record?.__v !== receipt?.recordVersion || record?.status !== receipt?.status) return null
+      output = await getOrderById(orderId, actor)
+    } else if (active.actionId === 'customers.create') {
+      const { customerCode, ...input } = parameters
+      record = await Customer.findOne({ customerCode })
+      receipt = record?.workflowCreation
+      requestHash = operationRequestHash({ input, code: customerCode })
+      if (record?.__v !== 0) return null
+      output = await getCustomerById(String(record._id), actor, { publicOnly: true })
+    } else if (active.actionId.startsWith('customers.')) {
+      const { customerId, ...input } = parameters
+      record = await Customer.findById(customerId)
+      receipt = record?.lastWorkflowReceipt
+      requestHash = operationRequestHash(input)
+      if (record?.__v !== receipt?.recordVersion) return null
+      output = await getCustomerById(customerId, actor, { publicOnly: true })
+    } else {
+      const { analysis: _analysis, customerActivity: _customerActivity, ...input } = parameters
+      record = await Report.findOne({ 'workflowReceipt.operationId': workflowOperationIdentity(actor, active.actionId, 'report') })
+      receipt = record?.workflowReceipt
+      requestHash = operationRequestHash({ input, referenceTime: new Date(workflow.referenceTime).toISOString() })
+      output = record && serializeReport(record, actor)
+    }
+    const target = active.actionId.startsWith('orders.') ? parameters.orderId :
+      active.actionId === 'customers.create' ? parameters.customerCode :
+        active.actionId.startsWith('customers.') ? parameters.customerId : 'report'
+    const operationId = workflowOperationIdentity(actor, active.actionId, target)
+    if (!receipt || receipt.operationId !== operationId || receipt.requestHash !== requestHash || !output) return null
+    const preview = active.actionId.startsWith('orders.') ? { paymentStatus: output.paymentStatus, totalAmountPaise: output.totalAmountPaise } : { before: {} }
+    const verifiedResult = await verifyActionResult(active.actionId, parameters, output, actor, preview)
+    return { ...verifiedResult, committedAt: receipt.committedAt, source: 'atomic_record_receipt' }
+  } catch { return null }
+}
+
+async function persistRecoveredStep(workflow, nextPlan, active, recoveredResult) {
+  active.status = 'completed'
+  active.completedAt = new Date(recoveredResult.committedAt)
+  active.resultSummary = { ...recoveredResult.verification.summary, receiptVerified: true }
+  if (workflow.cancellationRequestedAt) for (const step of nextPlan) {
+    if (['pending', 'awaiting_confirmation', 'awaiting_client'].includes(step.status)) step.status = 'skipped'
+  }
+  const next = nextPlan.find((step) => step.status === 'pending')
+  const recovered = await Workflow.findOneAndUpdate({ _id: workflow._id, __v: workflow.__v,
+    status: 'running', leaseUntil: { $lte: new Date() } }, {
+    $set: { plan: nextPlan, stepResults: { ...workflow.stepResults, [active.stepId]: {
+      result: recoveredResult.result, verification: { ...recoveredResult.verification, source: recoveredResult.source },
+      completedAt: active.completedAt.toISOString(), durationMs: 0,
+    } }, completedSteps: workflow.completedSteps + 1, status: workflow.cancellationRequestedAt ? 'cancelled' : next ? 'pending' : 'completed',
+    ...(next ? { currentStepId: next.stepId } : { completedAt: new Date() }),
+    ...(workflow.confirmation ? { confirmation: { ...workflow.confirmation, status: 'consumed' } } : {}),
+    continuationPending: Boolean(next && !workflow.cancellationRequestedAt),
+    }, $unset: { leaseUntil: 1, error: 1, ...(!next ? { currentStepId: 1 } : {}) }, $inc: { __v: 1 },
+  }, { returnDocument: 'after', runValidators: true })
+  if (recovered) {
+    await recordWorkflowAudit({ authContext: { userId: String(workflow.userId) }, workflowId: workflow._id,
+      executionId: workflow.executionId, planVersion: workflow.planVersion, stepId: active.stepId, actionId: active.actionId,
+      eventType: 'state_verified', status: 'completed', outputSummary: { source: recoveredResult.source },
+      verificationResult: { verified: true } })
+    return recovered
+  }
+  return Workflow.findById(workflow._id)
+}
+
 export async function reconcileExpiredClaim(workflow) {
   if (workflow.status !== 'running' || !(workflow.leaseUntil <= new Date())) return workflow
   const nextPlan = workflow.plan.map((step) => step.toObject())
   const active = nextPlan.find((step) => step.status === 'running')
+  if (active?.actionId === 'inventory.updateStock' && active.writeAttempt?.productId) {
+    const operationId = stockOperationIdentity({ source: 'intent', workflowId: String(workflow._id),
+      stepId: active.stepId, userId: String(workflow.userId) }, active.writeAttempt.productId)
+    const product = await Product.findOne({ _id: active.writeAttempt.productId,
+      'lastWorkflowStockReceipt.operationId': operationId }).lean()
+    const receipt = product?.lastWorkflowStockReceipt
+    const result = receipt?.result
+    if (result && result.product?.id === String(product._id) && result.operation === active.writeAttempt.operation &&
+        result.quantity === active.writeAttempt.quantity && result.updatedRecordVersion === active.writeAttempt.expectedVersion + 1 &&
+        product.__v === result.updatedRecordVersion && product.stock === result.updatedStock) {
+      return persistRecoveredStep(workflow, nextPlan, active, {
+        result: { productId: result.product.id, updatedStock: result.updatedStock, recordVersion: result.updatedRecordVersion },
+        verification: { verified: true, summary: { productId: result.product.id, updatedStock: result.updatedStock,
+          recordVersion: result.updatedRecordVersion } }, committedAt: receipt.committedAt, source: 'atomic_product_receipt',
+      })
+    }
+  }
+  const recordReceipt = await recoverRecordReceipt(workflow, active)
+  if (recordReceipt) return persistRecoveredStep(workflow, nextPlan, active, recordReceipt)
   const uncertain = Boolean(active?.mutatesState && active.writeAttempt)
   const error = classifyExecutionError(null, {
     action: active ? getAction(active.actionId) : undefined, stepId: active?.stepId,
@@ -297,7 +467,7 @@ export async function reconcileExpiredClaim(workflow) {
   const completedAt = new Date()
   if (active) Object.assign(active, { status: uncertain ? 'uncertain' : 'failed', error, completedAt })
   for (const step of nextPlan) {
-    if (['pending', 'awaiting_confirmation', 'awaiting_client'].includes(step.status)) step.status = 'skipped'
+    if (step !== active && ['pending', 'running', 'awaiting_confirmation', 'awaiting_client'].includes(step.status)) step.status = 'skipped'
   }
   const reconciled = await Workflow.findOneAndUpdate({
     _id: workflow._id, __v: workflow.__v, status: 'running', leaseUntil: { $lte: completedAt },

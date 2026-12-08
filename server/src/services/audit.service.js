@@ -7,7 +7,7 @@ import { actionPermissions, evaluateWorkflowPermissions } from '../engine/permis
 import { getAction } from '../engine/actionRegistry.js'
 import { auditSummary } from './auditSummary.js'
 
-export async function recordWorkflowAudit({ authContext, workflowId, executionId, planVersion, stepId, actionId, eventType, status, inputSummary, outputSummary, permissionDecision, verificationResult, errorCode, attempt = 0, durationMs }) {
+export async function recordWorkflowAudit({ authContext, workflowId, executionId, planVersion, stepId, actionId, eventType, status, inputSummary, outputSummary, permissionDecision, verificationResult, errorCode, attempt = 0, durationMs, source = 'intent' }) {
   try {
     await ActionLog.create({
       workflowId: workflowId && mongoose.Types.ObjectId.isValid(workflowId) ? workflowId : undefined,
@@ -17,7 +17,7 @@ export async function recordWorkflowAudit({ authContext, workflowId, executionId
       eventType,
       executionId,
       planVersion,
-      source:'intent',
+      source,
       status,
       attempt,
       durationMs,

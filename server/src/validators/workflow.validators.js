@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { WORKFLOW_STATUSES } from '../constants/workflowStatuses.js'
 import { browserFailureMessages } from '../engine/browserCommands.js'
 import { contextSnapshotSchema } from '../engine/contextResolver.js'
+import { snapshotReferenceSchema } from './investigation.validators.js'
 
 const objectId=z.string().refine((value)=>mongoose.Types.ObjectId.isValid(value),'Invalid MongoDB identifier')
 
@@ -21,12 +22,14 @@ export const browserAcknowledgmentSchema = z.discriminatedUnion('status', [
   z.strictObject({
     ...browserCommandIdentity, claimId: z.uuid().optional(), status: z.literal('completed'),
     observedState: z.strictObject({
-      route: z.enum(['/dashboard', '/orders', '/inventory', '/reports', '/workflows', '/profile']),
+      route: z.enum(['/dashboard', '/orders', '/inventory', '/customers', '/reports', '/workflows', '/profile', '/analytics']),
       dataLoaded: z.literal(true),
       filters: z.record(z.string().max(40), z.string().max(120)).refine((value) => Object.keys(value).length <= 20).optional(),
       resourceId: objectId.optional(), recordVersion: z.number().int().nonnegative().optional(),
       stock: z.number().int().nonnegative().optional(), status: z.string().max(40).optional(),
       productIds: z.array(objectId).min(2).max(5).optional(),
+      customerIds: z.array(objectId).min(2).max(5).optional(),
+      investigationReference: snapshotReferenceSchema.optional(),
       section: z.string().max(40).optional(), downloadInitiated: z.literal(true).optional(),
     }),
   }),

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { AlertCircle, Boxes, ChevronRight, RefreshCw, RotateCcw, Search, ShoppingCart, Sparkles } from 'lucide-react'
+import { AlertCircle, Boxes, ChevronRight, RefreshCw, RotateCcw, Search, ShoppingCart, Sparkles, UserRound } from 'lucide-react'
 import { useAuthStore } from '../stores/authStore.js'
 import { useUiStore } from '../stores/uiStore.js'
 import { useDashboard } from '../hooks/useDashboard.js'
@@ -73,11 +73,19 @@ export default function Dashboard() {
   const sales = data?.summary?.sales
   const orders = data?.summary?.orders
   const inventory = data?.summary?.inventory
+  const customers = data?.summary?.customers
 
   return <div className="space-y-5">
     <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between"><div><p className="text-xs font-semibold uppercase text-indigo-500">Workspace overview</p><h1 className="mt-2 text-2xl font-semibold">Welcome, {user?.name}</h1><p className="mt-1 text-sm text-[var(--text-muted)]">Business performance across the selected period.</p></div><div className="flex items-center gap-2"><select aria-label="Date range" value={filters.range} onChange={(event)=>selectPreset(event.target.value)} className="h-10 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"><option value="today">Today</option><option value="yesterday">Yesterday</option><option value="last_7_days">Last 7 days</option><option value="last_30_days">Last 30 days</option><option value="last_90_days">Last 90 days</option><option value="this_month">This month</option><option value="last_month">Last month</option><option value="all_time">All time</option><option value="custom">Custom range</option></select><button type="button" onClick={refresh} disabled={loading || refreshing} className="grid h-10 w-10 place-items-center rounded-md border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--hover)]" aria-label="Refresh dashboard"><RefreshCw className={`h-4 w-4 ${refreshing?'animate-spin':''}`} /></button></div></header>
 
     {filters.range === 'custom' && <form onSubmit={applyCustom} className="flex flex-wrap items-end gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] p-3"><label className="grid gap-1 text-xs text-[var(--text-muted)]">Start<input type="date" value={customStart} max={today} onChange={(event)=>setCustomStart(event.target.value)} className="h-9 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-sm" /></label><label className="grid gap-1 text-xs text-[var(--text-muted)]">End<input type="date" value={customEnd} max={today} onChange={(event)=>setCustomEnd(event.target.value)} className="h-9 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-sm" /></label><button type="submit" className="h-9 rounded-md bg-indigo-600 px-4 text-sm font-medium text-white">Apply</button>{validationError && <p className="text-xs text-red-400">{validationError}</p>}</form>}
+
+    {customers && <section aria-label="Customer activity" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <MetricCard title="Active customer accounts" value={formatNumber(customers.permittedActiveCustomerCount)} note="Current account status" icon={UserRound} />
+      <MetricCard title="New customer accounts" value={formatNumber(customers.newCustomers)} note={data.range.label} icon={UserRound} />
+      {customers.uniqueCustomersWithOrders != null && <MetricCard title="Customers with orders" value={formatNumber(customers.uniqueCustomersWithOrders)} note={data.range.label} icon={UserRound} />}
+      {customers.returningCustomersInPeriod != null && <MetricCard title="Repeat purchasers" value={formatNumber(customers.returningCustomersInPeriod)} note="At least two delivered and paid orders in period" icon={UserRound} />}
+    </section>}
 
     <section className="rounded-lg border border-indigo-500/30 bg-indigo-500/5 p-4 sm:p-5" aria-labelledby="intent-panel-title"><div className="flex flex-col gap-4 sm:flex-row sm:items-center"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-md bg-indigo-500 text-white"><Sparkles className="h-5 w-5" /></div><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><h2 id="intent-panel-title" className="text-sm font-semibold">Ask IntentFlow</h2></div><p className="mt-1 text-sm text-[var(--text-muted)]">Describe an objective to explore business data or run a workflow.</p></div><button type="button" onClick={()=>setIntentPaletteOpen(true)} className="flex h-10 items-center justify-between gap-3 rounded-md border border-[var(--border)] bg-[var(--card)] px-3 text-sm text-[var(--text-muted)] sm:w-72"><span className="truncate">Ask about your business</span><Search className="h-4 w-4" /></button></div></section>
 

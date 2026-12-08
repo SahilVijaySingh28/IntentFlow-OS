@@ -3,7 +3,7 @@ import { verifyWorkspace, waitForWorkspace } from './uiStateVerifier.js'
 import { isRecordId, queryKey } from './workspaceRoutes.js'
 import { fetchWorkflow, acknowledgeBrowserCommand, claimBrowserExport } from '../services/workflow.service.js'
 import { useContextStore } from '../stores/contextStore.js'
-import { downloadReportPdf } from '../utils/reportExport.js'
+import { downloadReportPdf, downloadReportCsv } from '../utils/reportExport.js'
 
 const transient = (error) => !error.response || error.response.status >= 500
 
@@ -57,7 +57,7 @@ export async function runBrowserCommand({ workflow, command, actor, location, na
     )
     signal.throwIfAborted()
     if (action.effect) {
-      if (report.format !== 'pdf') throw new BrowserActionError('UI_EXPORT_FAILED', 'The stored report is unavailable as a PDF.')
+      if (!['pdf', 'csv'].includes(report.format)) throw new BrowserActionError('UI_EXPORT_FAILED', 'The stored report format is unavailable.')
       const pendingClaim = crypto.randomUUID()
       try {
         await claimBrowserExport(workflow.id, command.stepId, { commandId: command.commandId, planVersion: workflow.planVersion, claimId: pendingClaim }, signal)
@@ -69,8 +69,10 @@ export async function runBrowserCommand({ workflow, command, actor, location, na
         throw new BrowserActionError('UI_EXPORT_FAILED', 'The browser could not claim this PDF download.')
       }
       signal.throwIfAborted()
-      progress('Initiating PDF download')
-      try { await downloadReportPdf(report, signal) } catch { throw new BrowserActionError('UI_EXPORT_FAILED', 'PDF generation or download failed.') }
+      progress('Initiating ' + report.format.toUpperCase() + ' download')
+      try {
+        await (report.format === 'csv' ? downloadReportCsv(report, signal) : downloadReportPdf(report, signal))
+      } catch { throw new BrowserActionError('UI_EXPORT_FAILED', 'The report download failed.') }
       evidence.downloadInitiated = true
     }
     acknowledgment = { status: 'completed', observedState: evidence, ...(claimId ? { claimId } : {}) }

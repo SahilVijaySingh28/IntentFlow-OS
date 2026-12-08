@@ -2,6 +2,9 @@ import { getAction } from './actionRegistry.js'
 import User from '../models/User.js'
 import { getPermissionsForRole } from '../constants/permissions.js'
 import AppError from '../utils/AppError.js'
+import { customerActivityRead } from '../policies/customer.policy.js'
+import { investigationPermissions } from '../policies/investigation.policy.js'
+import { advancedReportTypes } from '../validators/investigation.validators.js'
 
 export async function reloadWorkflowUser(authContext) {
   const user = await User.findById(authContext.userId)
@@ -17,18 +20,25 @@ const reportPermissions = {
   inventory: ['inventory:read'],
   low_stock: ['inventory:read'],
   product_comparison: ['inventory:read', 'inventory:compare'],
+  customer_activity: customerActivityRead,
 }
 const routePermissions = {
   '/dashboard': 'dashboard:read',
   '/orders': 'orders:read',
   '/inventory': 'inventory:read',
+  '/customers': 'customers:read',
   '/reports': 'reports:read_own',
 }
 
 export function actionPermissions(step) {
   const action = getAction(step.actionId)
+  const type = action?.provides.includes('analytical_investigation') ? step.parameters?.investigationType :
+    step.actionId === 'reports.generate' ? advancedReportTypes[step.parameters?.reportType] : null
+  const filters = action?.provides.includes('analytical_investigation') ? step.parameters?.filters : step.parameters?.filters?.investigation?.filters
   return [...new Set([
     ...(action?.requiredPermissions || []),
+    ...(step.actionId === 'customers.get' && step.parameters?.includeContacts ? ['customers:read_sensitive'] : []),
+    ...(type ? investigationPermissions(type, filters) : []),
     ...(step.actionId === 'reports.generate' ? reportPermissions[step.parameters?.reportType] || [] : []),
     ...(step.actionId === 'ui.applyFilters' && routePermissions[step.parameters?.route] ? [routePermissions[step.parameters.route]] : []),
   ])]

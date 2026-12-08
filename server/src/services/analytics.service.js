@@ -5,6 +5,8 @@ import { ORDER_STATUSES, PAYMENT_STATUSES, FAILURE_CODES } from '../constants/bu
 import { percentageChange, BUSINESS_TIMEZONE } from '../utils/dateRange.js'
 import { hasPermission } from '../constants/permissions.js'
 
+const aggregateDeadline = { maxTimeMS: 12000 }
+
 function dateRangeFilter(field, range) {
   return { [field]: { $gte: new Date(range.start), $lt: new Date(range.end) } }
 }
@@ -31,15 +33,15 @@ export async function getSalesSummary(range, comparisonRange, authContext) {
   const currentPromise = Order.aggregate([
     { $match: realizedFilter },
     { $group: { _id: null, sales: { $sum: '$totalAmountPaise' }, count: { $sum: 1 } } },
-  ])
+  ]).option(aggregateDeadline)
   const previousPromise = comparisonRange ? Order.aggregate([
     { $match: { status: 'delivered', paymentStatus: 'paid', ...dateRangeFilter('completedAt', comparisonRange) } },
     { $group: { _id: null, sales: { $sum: '$totalAmountPaise' }, count: { $sum: 1 } } },
-  ]) : Promise.resolve([])
+  ]).option(aggregateDeadline) : Promise.resolve([])
   const grossPromise = Order.aggregate([
     { $match: { paymentStatus: 'paid', ...dateRangeFilter('orderDate', range) } },
     { $group: { _id: null, sales: { $sum: '$totalAmountPaise' }, count: { $sum: 1 } } },
-  ])
+  ]).option(aggregateDeadline)
   const [current, previous, gross] = await Promise.all([currentPromise, previousPromise, grossPromise])
   const currentSales = current[0]?.sales || 0
   const currentCount = current[0]?.count || 0
@@ -75,8 +77,8 @@ export async function getSalesTrend(range, authContext) {
 export async function getOrderSummary(range, comparisonRange, authContext) {
   if (!hasPermission(authContext, 'orders:read')) return null
   const [currentRows, previousRows] = await Promise.all([
-    Order.aggregate([{ $match: dateRangeFilter('orderDate', range) }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
-    comparisonRange ? Order.aggregate([{ $match: dateRangeFilter('orderDate', comparisonRange) }, { $group: { _id: '$status', count: { $sum: 1 } } }]) : Promise.resolve([]),
+    Order.aggregate([{ $match: dateRangeFilter('orderDate', range) }, { $group: { _id: '$status', count: { $sum: 1 } } }]).option(aggregateDeadline),
+    comparisonRange ? Order.aggregate([{ $match: dateRangeFilter('orderDate', comparisonRange) }, { $group: { _id: '$status', count: { $sum: 1 } } }]).option(aggregateDeadline) : Promise.resolve([]),
   ])
   const counts = aggregateArray(currentRows)
   const previousCounts = aggregateArray(previousRows)
@@ -161,12 +163,26 @@ export async function getTopProducts(range, authContext) {
 
 export async function getCustomerSummary(range, authContext) {
   if (!hasPermission(authContext, 'customers:read')) return null
-  const [total, newCustomers, uniqueRows] = await Promise.all([
-    Customer.countDocuments({ status: 'active' }),
-    Customer.countDocuments({ status: 'active', ...dateRangeFilter('customerSince', range) }),
-    Order.distinct('customerId', dateRangeFilter('orderDate', range)),
+  const [population, orderCounts] = await Promise.all([
+    Customer.aggregate([{ $facet: {
+      active: [{ $match: { status: 'active' } }, { $count: 'count' }],
+      new: [{ $match: dateRangeFilter('customerSince', range) }, { $count: 'count' }],
+    } }]),
+    hasPermission(authContext, 'orders:read') ? Order.aggregate([{ $facet: {
+      ordered: [{ $match: dateRangeFilter('orderDate', range) }, { $group: { _id: '$customerId' } }, { $count: 'count' }],
+      returning: [
+        { $match: { status: 'delivered', paymentStatus: 'paid', ...dateRangeFilter('completedAt', range) } },
+        { $group: { _id: '$customerId', orders: { $sum: 1 } } }, { $match: { orders: { $gte: 2 } } }, { $count: 'count' },
+      ],
+    } }]) : null,
   ])
-  return { permittedActiveCustomerCount: total, newCustomers, uniqueCustomersWithOrders: uniqueRows.length, sensitiveFields: hasPermission(authContext, 'customers:read_sensitive') }
+  return {
+    permittedActiveCustomerCount: population[0]?.active[0]?.count ?? 0,
+    newCustomers: population[0]?.new[0]?.count ?? 0,
+    uniqueCustomersWithOrders: orderCounts ? orderCounts[0]?.ordered[0]?.count ?? 0 : null,
+    returningCustomersInPeriod: orderCounts ? orderCounts[0]?.returning[0]?.count ?? 0 : null,
+    sensitiveFields: hasPermission(authContext, 'customers:read_sensitive'),
+  }
 }
 
 export async function getRecentOrders(range, authContext) {

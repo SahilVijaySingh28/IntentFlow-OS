@@ -91,10 +91,21 @@ export default function WorkflowDetails({ workflow }) {
           ['Action reduction', reduction(metrics.initialCandidateStepCount, metrics.optimizedPlanStepCount), '%'],
           ['Estimated cost reduction', reduction(metrics.initialEstimatedCost, metrics.optimizedEstimatedCost), '%'],
           ['Reused facts', metrics.reusedFacts], ['Retries', metrics.retryCount], ['Replans', metrics.replanCount], ['Resumptions', metrics.resumeCount],
+          ['Search candidates', metrics.candidateActionCount], ['Search states', metrics.expandedStates],
+          ['Search duration', metrics.searchDurationMs, ' ms'],
+          ['Peak concurrent reads', metrics.maxObservedReadConcurrency],
         ].filter(([, value]) => value != null).map(([label, value, unit]) => <div key={label} className="rounded border border-[var(--border)] p-2 text-xs"><dt className="text-[var(--text-muted)]">{label}</dt><dd>{value}{unit}</dd></div>)}
       </dl>
+      {metrics.searchTerminationReason && metrics.searchTerminationReason !== 'not_applicable' && <p className="text-xs text-[var(--text-muted)]">
+        Read-plan search: {metrics.optimalityEstablished ? 'minimum registered cost established for the bounded read segment' : 'feasible fallback plan; minimum cost unproven'}
+        {metrics.fallbackUsed ? ` (${metrics.searchTerminationReason})` : ''}.
+      </p>}
       {metrics.removedRedundantActions?.length > 0 && <p className="text-xs">Removed repeated actions · {metrics.removedRedundantActions.join(', ')}</p>}
-      {revisions?.map((revision) => <p key={revision.to} className="text-xs">Plan {revision.to} refreshed {revision.invalidatedStepId} using {revision.newStepId}. {revision.preservedCompleted} completed steps preserved.</p>)}
+      {revisions?.map((revision) => <p key={revision.to} className="text-xs">{revision.reason === 'quantity_corrected'
+        ? `Plan ${revision.to}: quantity changed from ${revision.previousQuantity} to ${revision.quantity}. Previous approval invalidated.`
+        : revision.reason === 'objective_corrected'
+          ? `Plan ${revision.to}: ${revision.field} changed to ${revision.value}. ${revision.approvalInvalidated ? 'Previous approval invalidated.' : 'Plan regenerated.'}`
+        : `Plan ${revision.to} refreshed ${revision.invalidatedStepId} using ${revision.newStepId}. ${revision.preservedCompleted} completed steps preserved.`}</p>)}
     </section>}
     {canReadHistory && <section className="space-y-2">
       <div className="flex justify-between gap-2"><h3 className="font-semibold">Timeline</h3><Link className="text-xs text-indigo-500" to={`/action-history?workflowId=${id}`}>View all events</Link></div>

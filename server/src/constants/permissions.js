@@ -9,6 +9,11 @@ export const PERMISSIONS = Object.freeze({
   CUSTOMERS_READ: 'customers:read',
   CUSTOMERS_READ_SENSITIVE: 'customers:read_sensitive',
   CUSTOMERS_ORDERS_READ: 'customers:orders:read',
+  CUSTOMERS_ACTIVITY_READ: 'customers:activity:read',
+  CUSTOMERS_COMPARE: 'customers:compare',
+  CUSTOMERS_CREATE: 'customers:create',
+  CUSTOMERS_UPDATE: 'customers:update',
+  CUSTOMERS_STATUS_UPDATE: 'customers:status:update',
   ANALYTICS_READ: 'analytics:read',
   REPORTS_READ_OWN: 'reports:read_own',
   REPORTS_READ_ALL: 'reports:read_all',
@@ -32,6 +37,7 @@ export const ROLE_PERMISSIONS = Object.freeze({
     P.DASHBOARD_READ, P.ORDERS_READ, P.ORDERS_UPDATE,
     P.INVENTORY_READ, P.INVENTORY_UPDATE, P.INVENTORY_COMPARE,
     P.CUSTOMERS_READ, P.CUSTOMERS_READ_SENSITIVE, P.CUSTOMERS_ORDERS_READ,
+    P.CUSTOMERS_ACTIVITY_READ, P.CUSTOMERS_COMPARE, P.CUSTOMERS_CREATE, P.CUSTOMERS_UPDATE,
     P.ANALYTICS_READ, P.REPORTS_READ_OWN, P.REPORTS_GENERATE, P.REPORTS_DOWNLOAD,
     P.INTENTS_EXECUTE, P.WORKFLOWS_READ_OWN, P.WORKFLOWS_CANCEL_OWN,
     P.AUDIT_READ_OWN,
@@ -46,7 +52,8 @@ export const ROLE_PERMISSIONS = Object.freeze({
 })
 
 export function getPermissionsForRole(role) {
-  return ROLE_PERMISSIONS[role] ? [...ROLE_PERMISSIONS[role]] : []
+  return typeof role === 'string' && Object.hasOwn(ROLE_PERMISSIONS, role)
+    ? [...ROLE_PERMISSIONS[role]] : []
 }
 
 export function hasPermission(authContext, permission) {

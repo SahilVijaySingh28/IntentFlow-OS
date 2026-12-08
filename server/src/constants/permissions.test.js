@@ -26,6 +26,14 @@ describe('role permissions', () => {
     expect(hasAllPermissions({ permissions: [P.ORDERS_READ] }, ['unknown'])).toBe(false)
   })
 
+  it('denies inherited property names and malformed roles without throwing', () => {
+    const invalidRoles = ['constructor', '__proto__', 'toString', 'hasOwnProperty', '', null, undefined,
+      0, {}, ['admin'], { toString: () => 'admin' }]
+    for (const role of invalidRoles) {
+      expect(getPermissionsForRole(role)).toEqual([])
+    }
+  })
+
   it('checks multiple permissions correctly', () => {
     const auth = { permissions: [P.ORDERS_READ, P.INVENTORY_READ] }
     expect(hasAllPermissions(auth, [P.ORDERS_READ, P.INVENTORY_READ])).toBe(true)

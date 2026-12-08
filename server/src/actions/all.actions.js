@@ -11,6 +11,10 @@ import { orderListQuerySchema, orderStatusSchema, orderCancelSchema } from '../v
 import { productListQuerySchema, productStockSchema, productCompareSchema } from '../validators/product.validators.js'
 import { reportGenerateSchema } from '../validators/report.validators.js'
 import { FAILURE_CODES } from '../constants/businessStatuses.js'
+import { registerCustomerActions, customerActivityReportFact } from './customer.actions.js'
+import { registerInvestigationActions } from './investigation.actions.js'
+import { advancedReportTypes } from '../validators/investigation.validators.js'
+import { customerListSchema } from '../validators/customer.validators.js'
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i)
 const sampleId = '507f1f77bcf86cd799439011'
@@ -96,16 +100,20 @@ const routeKeys = {
   '/dashboard': ['range', 'startDate', 'endDate', 'asOf'],
   '/orders': ['status', 'range', 'startDate', 'endDate', 'asOf', 'search', 'failureCode', 'paymentStatus', 'paymentMethod', 'customerId', 'productId', 'sortBy', 'sortOrder', 'page'],
   '/inventory': ['stockStatus', 'category', 'status', 'search', 'sortBy', 'sortOrder', 'minPricePaise', 'maxPricePaise', 'page'],
+  '/customers': Object.keys(customerListSchema.shape),
   '/reports': ['reportType', 'status', 'page', 'limit'],
   '/workflows': [], '/action-history': [], '/profile': [],
 }
 const filterSchema = z.record(z.string(), z.string().max(120))
+routeKeys['/orders'].push('excludeStatus', 'excludeFailureCode', 'logic')
+routeKeys['/inventory'].push('excludeStatus', 'logic')
 function validFilters({ route, filters = {} }) {
   if (Object.keys(filters).some((key) => !routeKeys[route]?.includes(key))) return false
   const { asOf, ...dateFilters } = filters
   if (asOf && (!filters.range || !isAvailableBusinessDate(asOf))) return false
   if (route === '/orders') return orderListQuerySchema.safeParse(filters).success && validRange(filters)
   if (route === '/inventory') return productListQuerySchema.safeParse(filters).success
+  if (route === '/customers') return customerListSchema.safeParse(filters).success
   if (route === '/dashboard') return rangeSchema.safeParse(dateFilters).success
   return Object.keys(filters).length === 0
 }
@@ -129,6 +137,8 @@ function presentation(parameters) {
 }
 
 export function registerApplicationActions() {
+  registerCustomerActions({ backend, frontend, presentation })
+  registerInvestigationActions({ backend, frontend, presentation })
   backend('orders.list', 'Retrieve filtered orders', orders,
     orderListQuerySchema.refine(validRange), z.looseObject({ orders: z.array(versioned), pagination: page, summary: orderSummary, filters: z.record(z.string(), z.unknown()) }),
     (p, auth) => listOrders(p, auth, auth.workflowReferenceTime), { fact: 'filtered_orders' })
@@ -169,7 +179,7 @@ export function registerApplicationActions() {
     z.strictObject({ category: z.string().trim().max(80).optional(), stockStatus: z.enum(['low_stock', 'out_of_stock', 'reorder_needed']).default('reorder_needed') }),
     z.array(product), getLowStockProducts, { fact: 'restocking_products' })
   backend('inventory.compare', 'Compare selected products', compare, productCompareSchema, comparison,
-    (p, auth) => compareProducts(p.productIds, auth), { fact: 'product_comparison' })
+    (p, auth) => compareProducts(p.productIds, auth), { fact: 'product_comparison', referenceFields: { productIds: [sampleId, '507f1f77bcf86cd799439012'] } })
   backend('inventory.updateStock', 'Update product stock', ['inventory:update'], productStockSchema.safeExtend({ productId: objectId }),
     z.looseObject({ previousStock: number, updatedStock: number, updatedRecordVersion: number, product }),
     ({ productId, ...p }, auth) => updateProductStock(productId, p, auth), {
@@ -198,12 +208,26 @@ export function registerApplicationActions() {
     (_p, auth) => getInventorySummary(auth), { fact: 'inventory_summary', estimatedCost: 3 })
 
   backend('reports.generate', 'Generate authorized report', ['reports:generate', ...reportRead],
-    reportGenerateSchema.safeExtend({ analysis: failure.optional() }), report,
-    ({ analysis, ...p }, auth) => generateReport(p, auth, auth.workflowReferenceTime, analysis), {
-      fact: 'generated_report', requires: ['failure_analysis when generating a failed-orders report'],
+    reportGenerateSchema.safeExtend({ analysis: failure.optional(), customerActivity: customerActivityReportFact.optional() }), report,
+    ({ analysis, customerActivity, ...p }, auth) => generateReport(p, auth, auth.workflowReferenceTime, analysis, customerActivity), {
+      fact: 'generated_report', requires: ['failure_analysis for failed_orders', 'customer_activity for customer_activity', 'analytical_investigation for an advanced report'],
       estimatedCost: 4, mutatesState: true, referenceFields: { id: sampleId },
       plan: ({ parameters: { reportType, format, ...filters } }) => {
         const base = { reportType, format, filters }
+        if (Object.hasOwn(advancedReportTypes, reportType) && !filters.snapshotRef && filters.investigation) {
+          return {
+            requires: [{ type: 'analytical_investigation', parameters: filters.investigation }],
+            parameters: ([source]) => ({ ...base, filters: { ...filters, snapshotRef: outputReference(source, 'reference') } }),
+          }
+        }
+        if (reportType === 'customer_activity') {
+          const { customerCode, customerId, range = 'all_time', ...period } = filters
+          return {
+            requires: [{ type: 'customer_activity', parameters: { ...(customerId ? { customerId } : { customerCode }), range, ...period } }],
+            parameters: ([source]) => ({ ...base, filters: { customerId: outputReference(source, 'id'), range, ...period },
+              customerActivity: outputReference(source, 'activity') }),
+          }
+        }
         return reportType === 'failed_orders' ? {
           requires: [{ type: 'failure_analysis', parameters: rangeParameters(filters) }],
           parameters: ([source]) => ({ ...base, analysis: outputReference(source, 'analysis') }),
@@ -216,16 +240,17 @@ export function registerApplicationActions() {
 
   const routes = [
     ['/dashboard', 'Dashboard', ['dashboard:read']], ['/orders', 'Orders', orders],
-    ['/inventory', 'Inventory', inventory], ['/reports', 'Reports', reportRead],
+    ['/inventory', 'Inventory', inventory], ['/customers', 'Customers', ['customers:read']], ['/reports', 'Reports', reportRead],
     ['/workflows', 'Workflows', ['workflows:read_own']],
     ['/profile', 'Profile', ['dashboard:read']],
+    ['/analytics', 'Analytics', ['analytics:read', 'orders:read']],
   ]
   for (const [route, name, permissions] of routes) {
     frontend(`ui.navigate${name}`, `Open ${route.slice(1)} workspace`, permissions,
       z.strictObject({ route: z.literal(route), filters: filterSchema.optional() }).refine(validFilters),
       'navigate', 'navigation_command', (outcome) => outcome.parameters.route === route ? defaultPlan(outcome) : null, route)
   }
-  frontend('ui.applyFilters', 'Apply workspace filters', [], z.strictObject({ route: z.enum(['/dashboard', '/orders', '/inventory']), filters: filterSchema }).refine(validFilters),
+  frontend('ui.applyFilters', 'Apply workspace filters', [], z.strictObject({ route: z.enum(['/dashboard', '/orders', '/inventory', '/customers']), filters: filterSchema.default({}) }).refine(validFilters),
     'applyFilters', 'filter_command', presentation(({ route, ...filters }) => ({ route, filters })))
   frontend('ui.openOrderDetails', 'Open order details', orders, z.strictObject({ orderId: objectId, expectedVersion: number.optional(), expectedStatus: z.string().optional() }),
     'openOrderDetails', 'order_detail_command', presentation(({ mutation }, source) => mutation ? ({

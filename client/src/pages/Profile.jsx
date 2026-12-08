@@ -8,7 +8,7 @@ const groups = {
   Dashboard: ['dashboard:read'],
   Orders: ['orders:read','orders:update','orders:cancel'],
   Inventory: ['inventory:read','inventory:update','inventory:compare'],
-  Customers: ['customers:read','customers:read_sensitive','customers:orders:read'],
+  Customers: ['customers:read','customers:read_sensitive','customers:orders:read','customers:activity:read','customers:compare','customers:create','customers:update','customers:status:update'],
   Reports: ['reports:read_own','reports:read_all','reports:generate','reports:download'],
   Intelligence: ['intents:execute','workflows:read_own','workflows:read_all','workflows:cancel_own','workflows:cancel_all'],
   Audit: ['audit:read_own','audit:read_all'],

@@ -14,6 +14,8 @@ export function verifyWorkspace(action, destination, location, workspace, userId
   const errors = {
     openOrderDetails: workspace.detailError, openProductDetails: workspace.detailError,
     showComparison: workspace.comparisonError, openReport: workspace.reportError, downloadReport: workspace.reportError,
+    openCustomerDetails: workspace.detailError, openCustomerOrders: workspace.customerOrdersError || workspace.detailError,
+    openCustomerActivity: workspace.customerActivityError || workspace.detailError, showCustomerComparison: workspace.comparisonError,
   }
   const requestError = errors[kind] || workspace.error
   if (requestError) {
@@ -35,10 +37,35 @@ export function verifyWorkspace(action, destination, location, workspace, userId
     if (workspace.comparison.join(',') !== p.productIds.join(',')) mismatch()
     return { evidence: { ...base, productIds: workspace.comparison } }
   }
+  if (kind === 'openCustomerDetails') {
+    const detail = workspace.detail
+    if (!detail) return null
+    if (detail.id !== p.customerId || (p.expectedVersion !== undefined &&
+      (detail.recordVersion !== p.expectedVersion || detail.status !== p.expectedStatus))) mismatch()
+    return { evidence: { ...base, resourceId: detail.id, recordVersion: detail.recordVersion, status: detail.status } }
+  }
+  if (kind === 'openCustomerOrders' || kind === 'openCustomerActivity') {
+    const orders = kind === 'openCustomerOrders'
+    const loaded = orders ? workspace.customerOrders : workspace.customerActivity
+    if (!loaded || !workspace.detail) return null
+    if (loaded.id !== p.customerId || workspace.detail.id !== p.customerId || queryKey(loaded.filters) !== queryKey(p.filters)) mismatch()
+    return { evidence: { ...base, resourceId: loaded.id, section: orders ? 'orders' : 'activity', filters: loaded.filters } }
+  }
+  if (kind === 'showCustomerComparison') {
+    const loaded = workspace.customerComparison
+    if (!loaded) return null
+    const { customerIds, ...filters } = p
+    if (loaded.ids.join(',') !== customerIds.join(',') || queryKey(loaded.filters) !== queryKey(filters)) mismatch()
+    return { evidence: { ...base, customerIds: loaded.ids, filters: loaded.filters } }
+  }
   if (kind === 'openReport' || kind === 'downloadReport') {
     if (!workspace.report) return null
     if (workspace.report.id !== p.reportId || !workspace.report.summary || workspace.report.status !== 'completed') mismatch()
     return { evidence: { ...base, resourceId: workspace.report.id }, report: workspace.report }
+  }
+  if (kind === 'openInvestigation') {
+    if (!workspace.investigationReference || workspace.investigationReference !== p.reference) mismatch()
+    return { evidence: { ...base, investigationReference: workspace.investigationReference } }
   }
   if (queryKey(workspace.filters ?? {}) !== queryKey(p.filters ?? {})) mismatch()
   if (kind === 'highlightSection' && workspace.section !== p.section) return null

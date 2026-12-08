@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { clearStoredSession, getStoredToken, setStoredToken } from '../utils/storage.js'
+import { useCustomerSelectionStore } from './customerSelectionStore.js'
 import * as authService from '../services/auth.service.js'
 import { getApiError } from '../services/api.js'
 import { useIntentStore } from './intentStore.js'
@@ -15,6 +16,7 @@ function clearAccountWorkspace() {
   useIntentStore.getState().clear()
   useWorkflowStore.getState().clear()
   useProductSelectionStore.getState().clearSelection()
+  useCustomerSelectionStore.getState().clearSelection()
   useUiStore.getState().setIntentPaletteOpen(false)
 }
 

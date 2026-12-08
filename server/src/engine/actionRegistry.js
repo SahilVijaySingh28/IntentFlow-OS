@@ -9,7 +9,7 @@ function validateDefinition(definition) {
     id: z.string().regex(/^([a-z]+\.)+[A-Za-z][A-Za-z0-9]*$/),
     name: z.string().trim().min(1).max(120),
     description: z.string().trim().min(1).max(500),
-    module: z.enum(['orders','inventory','analytics','reports','ui']),
+    module: z.enum(['orders','inventory','customers','analytics','reports','ui']),
     requiredPermissions: z.array(z.string().refine((value) => permissions.has(value))).max(10),
     parameterSchema: z.custom((value) => value && typeof value.safeParse === 'function'),
     outputContract: z.record(z.string(), z.unknown()),

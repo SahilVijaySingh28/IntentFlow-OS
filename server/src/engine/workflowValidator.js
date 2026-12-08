@@ -1,4 +1,5 @@
 import { getAction } from './actionRegistry.js'
+import { conditionGateSchema } from './conditions.js'
 
 export function outputReference(step, field) {
   return { fromStep: step.stepId, field }
@@ -16,6 +17,15 @@ function mapParameters(parameters, read) {
 
 export function validateStepParameters(step, stepsById) {
   const action = getAction(step.actionId)
+  if (step.condition) {
+    const gate = conditionGateSchema.parse(step.condition)
+    const source = stepsById.get(gate.fromStep)
+    if (source?.actionId !== 'inventory.get' || source.stepId === step.stepId ||
+        !['inventory.updateStock', 'ui.openProductDetails', 'ui.navigateInventory'].includes(step.actionId)) throw new Error('Invalid condition source or branch.')
+    if (step.actionId === 'inventory.updateStock' && step.parameters.expectedVersion?.fromStep !== gate.fromStep) {
+      throw new Error('A conditional stock change must use the evaluated record version.')
+    }
+  }
   const parameters = mapParameters(step.parameters, (sourceId, field) => {
     const source = stepsById.get(sourceId)
     const fields = source && getAction(source.actionId).referenceFields
