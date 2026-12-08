@@ -1,9 +1,0 @@
-# Step 18 bounded read planning
-
-The original planner recursively chose the least costly authorized producer for each requested fact. It reused exact scoped read facts but did not compare complete multi-goal alternatives, so it had no global minimum-cost guarantee.
-
-For two or more unordered, unconditional, independent read goals, `boundedReadPlanner.js` now runs uniform-cost search over grounded registered backend read actions. A search state retains the available scoped facts and their producing action/parameters, pending goals and prerequisite frames, scheduled steps, and total registered action cost. Fact identity includes goal type, canonical parameters, the frozen reference timestamp, and user ID. A priority queue, best-cost state tracking, deterministic tie order, and duplicate-state elimination bound the search. The default limits are 512 expanded states, 256 candidate actions, 150 ms, and 40 steps.
-
-When this search reaches a complete state before a limit, the chosen backend read segment has minimum total **registered estimated cost within the grounded search space**. Frontend presentation actions add a fixed cost for these eligible goals. An independent exhaustive subset solver verifies a shared-prerequisite counterexample where choosing each goal's cheapest action separately costs more than sharing one prerequisite.
-
-The existing validated planner handles writes, conditions, result-dependent selections, explicit ordering, reports, and other non-eligible workflows. It also handles search exhaustion; `fallbackUsed` and `optimalityEstablished` distinguish a feasible fallback from a proven minimum. This implementation does not claim global optimality for those workflows, actual runtime latency, or user interaction count. Every scheduled action still goes through the existing parameter, permission, execution, and result-verification gates. Planned facts remain planning identities; execution requires actual verified outputs.

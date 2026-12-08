@@ -1,5 +1,0 @@
-# Workflow progress stream
-
-`GET /api/workflows/:id/events` accepts the normal bearer Authorization header. It checks the workflow owner before opening a Server-Sent Events response. The token is never placed in a URL. Each `changed` frame contains only status, step counts, current step ID, update time, and record version; the client fetches the authoritative workflow detail separately. The server checks persisted state every two seconds and sends keepalives when unchanged. It closes terminal streams, disconnects, and streams older than five minutes. Limits are 100 streams per process and three per user.
-
-The frontend uses authenticated `fetch` streaming, reconnects after a broken connection, and polls every five seconds during stream failure. It aborts the stream on logout, account switch, workflow switch, or terminal status. The existing browser command acknowledgment path remains unchanged. Multiple server instances each enforce their own connection limit; this in-process stream is not a durable event log and is not a substitute for persisted workflow state.

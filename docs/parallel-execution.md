@@ -1,7 +1,0 @@
-# Bounded independent reads
-
-At each dependency boundary, the execution engine identifies up to three consecutive ready backend reads with no condition, confirmation, or state mutation. It validates their parameters and permissions, persists their running status under the workflow's existing execution claim, then starts their handlers concurrently. A process-wide semaphore caps concurrent read handlers at six. Results are consumed, verified, and persisted one step at a time, preserving counters and deterministic dependency order. Mutations and browser commands remain serial.
-
-The isolated workflow test ran order and inventory summaries concurrently, observed a maximum of two active reads, and verified both persisted results with one attempt each. The semaphore test observed a maximum of six across twelve controlled reads. These are concurrency observations, not a universal latency improvement. A failed read can leave other already-dispatched reads finishing in the background; they have no business effect and their results are not committed after the workflow is closed. An expired execution claim skips other unfinished read steps rather than leaving stale `running` states.
-
-A later DAG fixture now verifies that two reads start together only after their shared predecessor completes. Batching is limited to consecutive ready steps in validated plan order; the scheduler does not reorder actions across a mutation, browser command, condition, or unresolved dependency. The stream and UI expose each running step from persisted plan state.
