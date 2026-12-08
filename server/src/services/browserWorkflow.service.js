@@ -6,6 +6,7 @@ import { browserEvidenceMatches, browserFailureMessages, issueBrowserCommand } f
 import { executeWorkflow, PLANNER_VERSION } from '../engine/executionEngine.js'
 import { evaluateWorkflowPermissions, reloadWorkflowUser } from '../engine/permissionEngine.js'
 import { getReportById } from './report.service.js'
+import { getInvestigationSnapshot } from './investigation.service.js'
 import { recordWorkflowAudit } from './audit.service.js'
 
 const conflict = (code, message) => new AppError(409, code, message)
@@ -95,6 +96,7 @@ export async function acknowledgeBrowserCommand(id, stepId, input, session) {
     }
   }
   if (passed && ['openReport', 'downloadReport'].includes(command.command)) await getReportById(command.parameters.reportId, auth)
+  if (passed && command.command === 'openInvestigation') await getInvestigationSnapshot(command.parameters.reference, auth)
   const completedAt = new Date()
   const durationMs = Math.max(0, completedAt - (step.startedAt || completedAt))
   const error = passed ? null : classifyExecutionError(new AppError(409, input.errorCode, browserFailureMessages[input.errorCode]), { action: getAction(step.actionId), workflowId: id, stepId })

@@ -1,8 +1,9 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
 import { customerId } from '../validators/customer.validators.js'
+import { investigationSchema, snapshotReferenceSchema } from '../validators/investigation.validators.js'
 
-const supportedRoutes = ['/dashboard','/orders','/inventory','/customers','/reports','/workflows','/action-history','/profile']
+const supportedRoutes = ['/dashboard','/orders','/inventory','/customers','/reports','/workflows','/action-history','/profile','/analytics']
 
 export const contextSnapshotSchema = z.object({
   currentPage: z.enum(supportedRoutes).optional().default('/dashboard'),
@@ -10,6 +11,8 @@ export const contextSnapshotSchema = z.object({
   selectedOrderIds: z.array(z.string().refine((value) => mongoose.Types.ObjectId.isValid(value))).max(5).default([]),
   selectedCustomerIds: z.array(customerId).max(5).default([]),
   activeCustomerId: customerId.nullable().default(null),
+  activeInvestigationRef: snapshotReferenceSchema.nullable().default(null),
+  currentInvestigation: investigationSchema.nullable().default(null),
   activeFilters: z.record(z.string(), z.union([z.string().max(120), z.number().finite(), z.boolean()])).refine((value) => Object.keys(value).length <= 20).default({}),
   activeProductId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),
   activeOrderId: z.string().refine((value) => mongoose.Types.ObjectId.isValid(value)).nullable().default(null),

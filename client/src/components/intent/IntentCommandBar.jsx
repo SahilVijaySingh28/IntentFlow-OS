@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Command, Sparkles, X } from 'lucide-react'
 import { usePermissions } from '../../hooks/usePermissions.js'
 import { useUiStore } from '../../stores/uiStore.js'
@@ -12,6 +12,10 @@ import { captureApplicationContext } from '../../stores/contextStore.js'
 import { useAuthStore } from '../../stores/authStore.js'
 
 const examples = [
+  { text: 'Show products requiring restocking, excluding discontinued products', permissions: ['inventory:read'] },
+  { text: 'Find the top three products by merchandise sales and compare them', permissions: ['analytics:read', 'orders:read', 'inventory:read', 'inventory:compare'] },
+  { text: 'If this product has fewer than 10 units, show its details', permissions: ['inventory:read'], product: true },
+  { text: 'If this product has fewer than 10 units, increase its stock by 50', permissions: ['inventory:read', 'inventory:update'], product: true },
   { text: 'Show all failed orders', permissions: ['orders:read'] },
   { text: 'Find products that require restocking', permissions: ['inventory:read'] },
   { text: 'Compare these selected products', permissions: ['inventory:read', 'inventory:compare'], selection: true },
@@ -41,6 +45,7 @@ export default function IntentCommandBar() {
   const userId = useAuthStore((state) => state.user?.id ?? state.user?._id)
   const inputRef = useRef(null)
   const dialogRef = useRef(null)
+  const [ignorePrevious, setIgnorePrevious] = useState(false)
 
   useEffect(() => {
     function shortcut(event) { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase()==='k') { event.preventDefault(); if(hasPermission('intents:execute')) setOpen(true) } }
@@ -77,7 +82,7 @@ export default function IntentCommandBar() {
   }, [open,setOpen])
 
   function contextSnapshot() {
-    return captureApplicationContext(location, userId, selectedProductIdsSet, workflow)
+    return captureApplicationContext(location, userId, selectedProductIdsSet, ignorePrevious ? null : workflow)
   }
 
   async function submitWorkflow(preview = false) {
@@ -98,6 +103,11 @@ export default function IntentCommandBar() {
         <form className="p-4" onSubmit={(event) => { event.preventDefault(); submitWorkflow() }}><label htmlFor="intent-input" className="sr-only">What would you like to accomplish?</label><div className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3"><Command className="h-4 w-4 text-[var(--text-muted)]"/><input ref={inputRef} id="intent-input" value={objective} onChange={(event)=>setObjective(event.target.value)} maxLength={1000} placeholder="What would you like to accomplish?" className="h-12 min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
           <div className="mt-3 flex flex-wrap gap-2">{visibleExamples.map(({ text }) => <button type="button" key={text} onClick={() => setObjective(text)} className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-left text-xs text-[var(--text-muted)] hover:text-[var(--text)]">{text}</button>)}</div>
           <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">Run objective starts permitted steps and pauses for approval when required. Preview plan lets you review the steps first.</p>
+          {workflow && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><span>{ignorePrevious ? 'Previous workflow context cleared.' : 'Follow-ups can use the current workflow.'}</span>
+            <button type="button" onClick={() => setIgnorePrevious((value) => !value)}>{ignorePrevious ? 'Use previous workflow' : 'Clear previous context'}</button>
+            {!ignorePrevious && <button type="button" onClick={() => setObjective('Show the same results for last month instead')}>Change reporting period</button>}
+            {!ignorePrevious && workflow.status === 'awaiting_confirmation' && <button type="button" onClick={() => setObjective('Change the quantity to 20')}>Correct stock quantity</button>}
+          </div>}
           {!outcome?.workflow && <IntentResultPanel result={outcome?.interpretation} />}
           {outcome?.status === 'permission_denied' && <p role="alert" className="mt-3 text-sm text-red-500">Workflow denied. Missing {(outcome.permissionIssues || []).flatMap((issue) => issue.missingPermissions).join(', ')}.</p>}
           {outcome?.status === 'restricted' && <p role="alert" className="mt-3 text-sm text-red-500">{outcome.message || outcome.workflow?.error?.message || 'This combination cannot run as one workflow.'}</p>}

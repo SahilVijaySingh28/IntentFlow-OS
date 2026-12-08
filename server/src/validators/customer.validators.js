@@ -35,6 +35,7 @@ export const customerListSchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().min(1).max(120).optional(),
   city: location.optional(),
+  cityIn: z.string().max(120).refine((value) => { const cities = value.split(','); return cities.length >= 2 && cities.length <= 5 && cities.every((city) => /^[\p{L} .-]{1,40}$/u.test(city)) }).optional(),
   state: location.optional(),
   status: status.optional(),
   customerSinceFrom: date.optional(),

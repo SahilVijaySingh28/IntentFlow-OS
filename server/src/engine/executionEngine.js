@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { evaluateCondition } from './conditions.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { classifyExecutionError } from './executionErrors.js'
 import { MAX_INLINE_RETRIES } from './executionPolicy.js'
@@ -120,7 +121,7 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
     }
     for (const id of validation.orderedStepIds) {
       const step = actionOrder.get(id)
-      if (step.status === 'completed') continue
+      if (step.status === 'completed' || (step.status === 'skipped' && step.resultSummary?.condition?.met === false)) continue
       workflow.currentStepId = id
       const stepStart = performance.now()
       const action = getAction(step.actionId)
@@ -128,6 +129,18 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
       let verifying = false
       let persisted = false
       try {
+        if (step.condition) {
+          const evaluation = evaluateCondition(step.condition.predicate, verified.get(step.condition.fromStep))
+          step.resultSummary = { ...step.resultSummary, condition: evaluation }
+          await audit({ stepId: id, actionId: action.id, eventType: 'state_verified', status: 'completed',
+            outputSummary: { condition: evaluation } })
+          if (!evaluation.met) {
+            step.status = 'skipped'
+            step.completedAt = new Date()
+            await workflow.save()
+            continue
+          }
+        }
         if (!step.dependsOn.every((dependency) => verified.has(dependency))) throw new AppError(409, 'MISSING_DEPENDENCY_RESULT', 'A required dependency has no verified result.')
         await checkExecutionClaim()
         let current = await freshAuth()
@@ -142,7 +155,7 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
           step.status = 'awaiting_client'
           step.startedAt = new Date()
           step.attempts += 1
-          step.resultSummary = { pendingCommand: issueBrowserCommand(step, parameters, workflow.referenceTime), verified: false }
+          step.resultSummary = { ...step.resultSummary, pendingCommand: issueBrowserCommand(step, parameters, workflow.referenceTime), verified: false }
           workflow.status = 'awaiting_client'
           await audit({ stepId: id, actionId: action.id, eventType: 'action_started', status: 'started', attempt: step.attempts }, current)
           await audit({ stepId: id, actionId: action.id, eventType: 'frontend_command_issued', status: 'started', outputSummary: { command: step.resultSummary.pendingCommand.command } }, current)
@@ -208,7 +221,7 @@ export async function executeWorkflow(workflowId, auth, planVersion) {
 
         step.status = 'completed'
         step.completedAt = completedAt
-        step.resultSummary = verification
+        step.resultSummary = { ...step.resultSummary, ...verification }
         workflow.stepResults = results
         workflow.completedSteps += 1
         if (action.requiresConfirmation) workflow.confirmation = { ...workflow.confirmation, status: 'consumed' }

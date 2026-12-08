@@ -94,7 +94,9 @@ export default function WorkflowDetails({ workflow }) {
         ].filter(([, value]) => value != null).map(([label, value, unit]) => <div key={label} className="rounded border border-[var(--border)] p-2 text-xs"><dt className="text-[var(--text-muted)]">{label}</dt><dd>{value}{unit}</dd></div>)}
       </dl>
       {metrics.removedRedundantActions?.length > 0 && <p className="text-xs">Removed repeated actions · {metrics.removedRedundantActions.join(', ')}</p>}
-      {revisions?.map((revision) => <p key={revision.to} className="text-xs">Plan {revision.to} refreshed {revision.invalidatedStepId} using {revision.newStepId}. {revision.preservedCompleted} completed steps preserved.</p>)}
+      {revisions?.map((revision) => <p key={revision.to} className="text-xs">{revision.reason === 'quantity_corrected'
+        ? `Plan ${revision.to}: quantity changed from ${revision.previousQuantity} to ${revision.quantity}. Previous approval invalidated.`
+        : `Plan ${revision.to} refreshed ${revision.invalidatedStepId} using ${revision.newStepId}. ${revision.preservedCompleted} completed steps preserved.`}</p>)}
     </section>}
     {canReadHistory && <section className="space-y-2">
       <div className="flex justify-between gap-2"><h3 className="font-semibold">Timeline</h3><Link className="text-xs text-indigo-500" to={`/action-history?workflowId=${id}`}>View all events</Link></div>

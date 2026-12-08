@@ -1,10 +1,13 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
+import { logicalFilterSchema } from '../engine/logicalFilters.js'
 import { PRODUCT_STATUSES } from '../constants/businessStatuses.js'
 
 const objectIdSchema = z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), 'Invalid MongoDB identifier')
 
 export const productListQuerySchema = z.object({
+  logic: z.union([z.string().max(600).transform((value) => { try { return JSON.parse(value) } catch { return null } }), logicalFilterSchema('inventory')]).pipe(logicalFilterSchema('inventory')).optional(),
+  excludeStatus: z.enum(PRODUCT_STATUSES).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   search: z.preprocess((value) => value === '' ? undefined : value, z.string().trim().min(1).max(120).optional()),

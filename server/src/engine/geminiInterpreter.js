@@ -14,17 +14,22 @@ const responseJsonSchema = {
     schemaVersion:{type:'integer',minimum:1,maximum:1},
     status:{type:'string',enum:['understood','needs_clarification','unsupported']},
     goals:{
-      type:'array',maxItems:8,items:{
+      type:'array',items:{
         type:'object',
         properties:{
-          type:{type:'string',enum:providerGoalTypes},
+          type:{type:'string'},
           parameters:{type:'object',additionalProperties:true},
+          goalId: { type: 'string' },
+          condition: { type: 'object', additionalProperties: true },
+          selection: { type: 'object', additionalProperties: true },
         },
         required:['type','parameters'],additionalProperties:false,
       },
     },
-    clarification:{type:['object','null'],properties:{question:{type:'string'},missingFields:{type:'array',items:{type:'string'},maxItems:12}},required:['question','missingFields'],additionalProperties:false},
+    clarification:{type:['object','null'],properties:{question:{type:'string'},missingFields:{type:'array',items:{type:'string'}}},required:['question','missingFields'],additionalProperties:false},
     message:{type:'string'},
+    ordered: { type: 'boolean' },
+    relationships: { type: 'array', items: { type: 'object', additionalProperties: true } },
   },
   required:['schemaVersion','status','goals','clarification'],
   additionalProperties:false,
@@ -57,6 +62,8 @@ export async function interpretWithGemini({ objective, context, authContext, con
       config:{
         systemInstruction:`Interpret business application objectives for IntentFlow OS. Return only structured JSON. Never generate executable code, database queries, URLs, roles, permissions or claims that actions executed. Never invent database identifiers or quantities. Resolve selected_products, selected_order and this product only through symbolic references. Ask for clarification for missing or ambiguous values. Preserve compatible multiple goals and share date ranges consistently.
 Use only the parameter keys listed for each goal type. Omit optional keys that the request doesn't specify. Use this_month for month to date, last_month for the previous calendar month, and last_7_days for the last seven days.
+Preserve every material clause; return needs_clarification or unsupported rather than dropping an exclusion, condition, output, or operation. A goal may have a one-time condition {field:stock, operator:lt/lte/gt/gte/eq/neq, value:integer} only for inspect_product or update_stock on that same product. Conditions never grant approval. Monitoring, else branches, and other predicate fields are unsupported. For ordering, assign goalId values goal-1 through goal-8 and relationships of type before, with fromGoal and toGoal. Never create cycles. For a ranked comparison, use analyze_product_performance with rankBy merchandiseSalesPaise and limit count+1, then compare_products with empty parameters and selection {fromGoal, type:top_products, count:2..5}. Do not supply selected product IDs yourself. Exclusion fields are excludeStatus on inspect_orders/inspect_inventory and excludeFailureCode on inspect_orders; never turn a negative filter into a positive one.
+For advanced analytical goals, use parameters.query with investigationType, filters, and optional limit up to 20. The approved investigation types are order_failure_impact, inventory_related_failures, customer_failures, product_performance, customer_segments, business_period_comparison, and cross_module_investigation. Advanced reports carry that same query in parameters.investigation. Never generate snapshot references, metrics, or database expressions.
 ${goalParameterGuide}`,
         temperature:0,
         maxOutputTokens:config.geminiMaxOutputTokens,
@@ -71,7 +78,18 @@ ${goalParameterGuide}`,
     let parsedJson
     try { parsedJson = JSON.parse(text) } catch { const error = new Error('Gemini returned invalid JSON'); error.code='INVALID_PROVIDER_RESPONSE'; throw error }
     const parsed = interpretedIntentSchema.parse(parsedJson)
-    if (parsed.goals.some((goal) => isCustomerWrite(goal.type))) throw new Error('Customer writes require the local interpreter')
+    if (parsed.goals.some((goal) => isCustomerWrite(goal.type) || goal.parameters.snapshotRef)) throw new Error('This goal requires locally resolved input')
+    const checkIds = (value) => {
+      if (Array.isArray(value)) return value.forEach(checkIds)
+      if (!value || typeof value !== 'object') return
+      for (const [key, entry] of Object.entries(value)) {
+        if (/^(?:product|order|customer|report)Ids?$/.test(key)) {
+          const identifiers = Array.isArray(entry) ? entry : [entry]
+          if (identifiers.some((id) => typeof id !== 'string' || !objective.toLowerCase().includes(id.toLowerCase()))) throw new Error('Provider invented an entity identifier')
+        } else checkIds(entry)
+      }
+    }
+    parsed.goals.forEach((goal) => checkIds(goal.parameters))
     return parsed
   } finally {
     clearTimeout(timeout)

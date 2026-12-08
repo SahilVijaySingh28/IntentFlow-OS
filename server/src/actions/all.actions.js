@@ -12,6 +12,8 @@ import { productListQuerySchema, productStockSchema, productCompareSchema } from
 import { reportGenerateSchema } from '../validators/report.validators.js'
 import { FAILURE_CODES } from '../constants/businessStatuses.js'
 import { registerCustomerActions, customerActivityReportFact } from './customer.actions.js'
+import { registerInvestigationActions } from './investigation.actions.js'
+import { advancedReportTypes } from '../validators/investigation.validators.js'
 import { customerListSchema } from '../validators/customer.validators.js'
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i)
@@ -103,6 +105,8 @@ const routeKeys = {
   '/workflows': [], '/action-history': [], '/profile': [],
 }
 const filterSchema = z.record(z.string(), z.string().max(120))
+routeKeys['/orders'].push('excludeStatus', 'excludeFailureCode', 'logic')
+routeKeys['/inventory'].push('excludeStatus', 'logic')
 function validFilters({ route, filters = {} }) {
   if (Object.keys(filters).some((key) => !routeKeys[route]?.includes(key))) return false
   const { asOf, ...dateFilters } = filters
@@ -134,6 +138,7 @@ function presentation(parameters) {
 
 export function registerApplicationActions() {
   registerCustomerActions({ backend, frontend, presentation })
+  registerInvestigationActions({ backend, frontend, presentation })
   backend('orders.list', 'Retrieve filtered orders', orders,
     orderListQuerySchema.refine(validRange), z.looseObject({ orders: z.array(versioned), pagination: page, summary: orderSummary, filters: z.record(z.string(), z.unknown()) }),
     (p, auth) => listOrders(p, auth, auth.workflowReferenceTime), { fact: 'filtered_orders' })
@@ -174,7 +179,7 @@ export function registerApplicationActions() {
     z.strictObject({ category: z.string().trim().max(80).optional(), stockStatus: z.enum(['low_stock', 'out_of_stock', 'reorder_needed']).default('reorder_needed') }),
     z.array(product), getLowStockProducts, { fact: 'restocking_products' })
   backend('inventory.compare', 'Compare selected products', compare, productCompareSchema, comparison,
-    (p, auth) => compareProducts(p.productIds, auth), { fact: 'product_comparison' })
+    (p, auth) => compareProducts(p.productIds, auth), { fact: 'product_comparison', referenceFields: { productIds: [sampleId, '507f1f77bcf86cd799439012'] } })
   backend('inventory.updateStock', 'Update product stock', ['inventory:update'], productStockSchema.safeExtend({ productId: objectId }),
     z.looseObject({ previousStock: number, updatedStock: number, updatedRecordVersion: number, product }),
     ({ productId, ...p }, auth) => updateProductStock(productId, p, auth), {
@@ -205,10 +210,16 @@ export function registerApplicationActions() {
   backend('reports.generate', 'Generate authorized report', ['reports:generate', ...reportRead],
     reportGenerateSchema.safeExtend({ analysis: failure.optional(), customerActivity: customerActivityReportFact.optional() }), report,
     ({ analysis, customerActivity, ...p }, auth) => generateReport(p, auth, auth.workflowReferenceTime, analysis, customerActivity), {
-      fact: 'generated_report', requires: ['failure_analysis for failed_orders', 'customer_activity for customer_activity'],
+      fact: 'generated_report', requires: ['failure_analysis for failed_orders', 'customer_activity for customer_activity', 'analytical_investigation for an advanced report'],
       estimatedCost: 4, mutatesState: true, referenceFields: { id: sampleId },
       plan: ({ parameters: { reportType, format, ...filters } }) => {
         const base = { reportType, format, filters }
+        if (Object.hasOwn(advancedReportTypes, reportType) && !filters.snapshotRef && filters.investigation) {
+          return {
+            requires: [{ type: 'analytical_investigation', parameters: filters.investigation }],
+            parameters: ([source]) => ({ ...base, filters: { ...filters, snapshotRef: outputReference(source, 'reference') } }),
+          }
+        }
         if (reportType === 'customer_activity') {
           const { customerCode, customerId, range = 'all_time', ...period } = filters
           return {
@@ -232,6 +243,7 @@ export function registerApplicationActions() {
     ['/inventory', 'Inventory', inventory], ['/customers', 'Customers', ['customers:read']], ['/reports', 'Reports', reportRead],
     ['/workflows', 'Workflows', ['workflows:read_own']],
     ['/profile', 'Profile', ['dashboard:read']],
+    ['/analytics', 'Analytics', ['analytics:read', 'orders:read']],
   ]
   for (const [route, name, permissions] of routes) {
     frontend(`ui.navigate${name}`, `Open ${route.slice(1)} workspace`, permissions,

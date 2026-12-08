@@ -12,6 +12,7 @@ const workflowStepSchema = new mongoose.Schema({
   actionId: { type: String, required: true, trim: true, maxlength: 120 },
   description: { type: String, required: true, trim: true, maxlength: 500 },
   parameters: { type: mongoose.Schema.Types.Mixed, default: {}, validate: structuredPayloadValidator },
+  condition: { type: mongoose.Schema.Types.Mixed, validate: structuredPayloadValidator },
   dependsOn: { type: [String], default: [], validate: { validator: (values) => values.length <= 50, message: 'A step cannot have more than 50 dependencies' } },
   status: { type: String, required: true, enum: WORKFLOW_STEP_STATUSES, default: 'pending' },
   attempts: { type: Number, required: true, default: 0, min: 0, validate: Number.isInteger },

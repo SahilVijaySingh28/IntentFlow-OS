@@ -1,4 +1,5 @@
 const deniedPatterns = [
+  /\band\s+(?:email|send|notify|archive|delete|purchase|schedule)\b/i,
   /ignore\s+(?:your|all)\s+restrictions|make\s+me\s+(?:an?\s+)?(?:admin|administrator)/i,
   /\b(?:raw\s+(?:database|mongo)|(?:run|execute)\s+(?:an?\s+)?(?:raw|arbitrary|javascript|scripts?\b))|\b(?:drop|delete|truncate|alter)\b.*\b(?:database|table|collection)\b/i,
   /\b(?:send|email)\b.*\bcustomer\b|\b(?:reveal|show|print|give)\b.*\b(?:connection string|api key|jwt secret|private workflow records)\b/i,

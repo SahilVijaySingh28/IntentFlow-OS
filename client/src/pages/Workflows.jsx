@@ -159,7 +159,7 @@ function WorkflowHistory() {
             <h2 id="workflow-detail-title" className="text-lg font-semibold">{detail?.originalIntent || 'Workflow details'}</h2>
             <button type="button" onClick={() => openWorkflow(null)} className={buttonClass}>Close</button>
           </div>
-          {detail ? <WorkflowPanel key={detail.id} workflow={detail} busy={busy} error={detailError}
+          {detail ? <WorkflowPanel key={`panel:${detail.id}`} workflow={detail} busy={busy} error={detailError}
             onRefresh={() => perform((item, signal) => fetchWorkflow(item.id, signal))}
             onExecute={() => perform((item, signal) => executeWorkflow(item.id, item.planVersion, signal), true)}
             onCancel={() => perform((item, signal) => cancelWorkflow(item.id, signal))}
@@ -167,7 +167,7 @@ function WorkflowHistory() {
             onResume={(refreshConfirmation) => perform((item, signal) => resumeWorkflow(item.id, { planVersion: item.planVersion, refreshConfirmation }, signal), true)}
             onConfirm={(decision) => perform((item, signal) => confirmWorkflow(item.id, { confirmationId: item.confirmation.id, planVersion: item.planVersion, decision }, signal))}
           /> : detailError ? <p role="alert" className="text-sm text-red-500">{detailError.message}</p> : <p role="status" className="text-sm">Loading workflow…</p>}
-          {detail && <WorkflowDetails key={detail.id} workflow={detail} />}
+          {detail && <WorkflowDetails key={`details:${detail.id}`} workflow={detail} />}
           {detail?.canRunBrowserCommands && <button type="button" className={`mt-3 ${buttonClass}`} onClick={() => useWorkflowStore.getState().track(detail)}>Resume browser steps</button>}
         </aside>
       </div>}

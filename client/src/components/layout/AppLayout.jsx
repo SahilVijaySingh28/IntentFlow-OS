@@ -10,7 +10,7 @@ import WorkflowStatus from '../intent/WorkflowStatus.jsx'
 import { useProductSelectionStore } from '../../stores/productSelectionStore.js'
 
 const titles = {
-  '/dashboard': 'Dashboard', '/orders': 'Orders', '/inventory': 'Inventory', '/customers': 'Customers', '/reports': 'Reports', '/workflows': 'Workflows', '/action-history': 'Action History', '/profile': 'Profile',
+  '/dashboard': 'Dashboard', '/orders': 'Orders', '/inventory': 'Inventory', '/customers': 'Customers', '/analytics': 'Analytics', '/reports': 'Reports', '/workflows': 'Workflows', '/action-history': 'Action History', '/profile': 'Profile',
 }
 
 export default function AppLayout() {

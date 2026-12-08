@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { logicalMongoFilter } from '../engine/logicalFilters.js'
 import Product from '../models/Product.js'
 import ActionLog from '../models/ActionLog.js'
 import AppError from '../utils/AppError.js'
@@ -80,6 +81,7 @@ export async function listProducts(filters, authContext) {
   }
   if (filters.category) filter.category = filters.category
   if (filters.status) filter.status = filters.status
+  if (filters.excludeStatus) filter.status = { ...(filters.status ? { $eq: filters.status } : {}), $ne: filters.excludeStatus }
   if (filters.minPricePaise !== undefined || filters.maxPricePaise !== undefined) {
     filter.pricePaise = {}
     if (filters.minPricePaise !== undefined) filter.pricePaise.$gte = filters.minPricePaise
@@ -96,7 +98,7 @@ export async function listProducts(filters, authContext) {
     stockMatch.$expr = { $lte: ['$stock', '$reorderLevel'] }
   }
 
-  const pipelineMatch = { ...filter, ...stockMatch }
+  const pipelineMatch = { ...filter, ...stockMatch, ...(filters.logic ? { $and: [logicalMongoFilter('inventory', filters.logic)] } : {}) }
   const sortDirection = filters.sortOrder === 'asc' ? 1 : -1
   const sort = { [filters.sortBy]: sortDirection }
   if (filters.sortBy !== 'name') sort.name = 1

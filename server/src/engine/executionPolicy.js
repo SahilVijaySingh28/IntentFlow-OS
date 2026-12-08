@@ -19,7 +19,8 @@ export function chooseExecutionMode(plan, objective) {
   if (lastSensitive >= 0 && isRestrictedObjective(objective)) {
     return { mode: 'restricted', message: 'Specify the sensitive change you want to review.' }
   }
-  if (firstCreation >= 0 && !explicitlyRequestsReport(objective)) {
+  if (firstCreation >= 0 && !explicitlyRequestsReport(objective) &&
+      !/^export (?:this|the) investigation (?:as|to) csv[.!]?$/i.test(objective)) {
     return { mode: 'restricted', message: 'Request report generation explicitly before creating a report.' }
   }
   if (firstCreation >= 0 && firstCreation < lastSensitive) {

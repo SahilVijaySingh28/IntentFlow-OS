@@ -1,9 +1,11 @@
 import { interpretedIntentSchema, validateGoalParameters } from './intentSchemas.js'
+import { normalizeIntentLanguage, resolveTemporalExpression } from './intentLanguage.js'
 import { isRestrictedObjective, reportRequestClause } from './objectivePolicy.js'
 import { parseCustomerObjective } from './customerIntent.js'
+import { parseInvestigationObjective, investigationReportGoal } from './investigationIntent.js'
 
 function normalize(value) {
-  return value.trim().replace(/\s+/g, ' ')
+  return normalizeIntentLanguage(value)
 }
 
 function previousCalendarWeekRange(referenceTime = new Date()) {
@@ -22,6 +24,8 @@ function thisMonthRange() {
 }
 
 function extractRange(text, referenceTime) {
+  const temporal = resolveTemporalExpression(text, referenceTime)
+  if (temporal) return temporal
   if (/\btoday\b/.test(text)) return { range:'today' }
   if (/\byesterday\b/.test(text)) return { range:'yesterday' }
   if (/\blast\s+(?:seven|7)\s+days\b|\blast\s+7\s+days\b/.test(text)) return { range:'last_7_days' }
@@ -62,6 +66,48 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   if (isRestrictedObjective(normalized)) {
     return interpretedIntentSchema.parse({ schemaVersion:1, status:'unsupported', goals:[], message:'This instruction is outside supported application capabilities.' })
   }
+  const orderOr = text.match(/^(?:show|find|list) orders (?:that are |with status )?(pending|confirmed|processing|shipped|delivered|cancelled|failed) or (pending|confirmed|processing|shipped|delivered|cancelled|failed)[.!]?$/i)
+  if (orderOr && orderOr[1].toLowerCase() !== orderOr[2].toLowerCase()) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
+    { type: 'inspect_orders', parameters: { logic: { any: [orderOr[1], orderOr[2]].map((value) => ({ field: 'status', operator: 'eq', value: value.toLowerCase() })) } } },
+  ] })
+  const stockAnd = text.match(/^(?:show|find|list) products with stock (?:below|under) (\d+)(?: units?)? and (?:status )?(active|inactive|discontinued)[.!]?$/i)
+  if (stockAnd) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
+    { type: 'inspect_inventory', parameters: { logic: { all: [{ field: 'stock', operator: 'lt', value: Number(stockAnd[1]) }, { field: 'status', operator: 'eq', value: stockAnd[2].toLowerCase() }] } } },
+  ] })
+
+  const exclusion = text.match(/^(.*?)(?:,?\s+)(?:excluding|except) (discontinued products|cancelled orders|payment timeouts)[.!]?$/i)
+  const negativeStatus = text.match(/^(?:show|list|find) orders (?:that (?:are|were) )?not (delivered|cancelled|failed|pending)[.!]?$/i)
+  if (exclusion || negativeStatus) {
+    const base = parseLocalIntent(exclusion ? exclusion[1] : 'Show orders', context, referenceTime)
+    const excluded = exclusion?.[2].toLowerCase()
+    const key = excluded === 'payment timeouts' ? 'excludeFailureCode' : 'excludeStatus'
+    const value = negativeStatus?.[1].toLowerCase() || { 'discontinued products': 'discontinued', 'cancelled orders': 'cancelled', 'payment timeouts': 'PAYMENT_TIMEOUT' }[excluded]
+    const type = excluded === 'discontinued products' ? 'inspect_inventory' : 'inspect_orders'
+    if (base.status !== 'understood' || base.goals.length !== 1 || base.goals[0].type !== type || base.goals[0].parameters[key === 'excludeStatus' ? 'status' : 'failureCode'] === value) {
+      return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'needs_clarification', goals: [], clarification: { question: 'Specify one compatible list and its exclusion.', missingFields: ['filters'] } })
+    }
+    base.goals[0].parameters[key] = value
+    return interpretedIntentSchema.parse(base)
+  }
+  if (/\b(?:not|except|excluding|without)\b/.test(normalized)) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'unsupported', goals: [], message: 'That exclusion cannot be represented safely. Specify a supported list exclusion.' })
+
+  if (/\b(?:whenever|continuously|every time|monitor|automatically repeat)\b/.test(normalized)) {
+    return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'unsupported', goals: [], message: 'Ongoing monitoring and background triggers are not supported.' })
+  }
+  if (/\b(?:if|unless)\s/.test(normalized)) {
+    const match = text.match(/^if (this product|SKU\s+[A-Z0-9_-]+) has (fewer than|less than|at most|more than|at least|exactly) (\d+) units,?\s+(show its details|increase its stock by (\d+)(?: units)?)[.!]?$/i)
+    if (!match) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'unsupported', goals: [], message: 'Use a one-time product stock condition with a details lookup or a stock increase.' })
+    const identity = /^this/i.test(match[1]) ? { reference: 'this_product' } : { sku: extractSku(match[1]) }
+    const operation = match[4].toLowerCase().startsWith('increase')
+    return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [{
+      type: operation ? 'update_stock' : 'inspect_product',
+      parameters: { ...identity, ...(operation ? { operation: 'increase', quantity: Number(match[5]) } : {}) },
+      condition: { field: 'stock', operator: { 'fewer than': 'lt', 'less than': 'lt', 'at most': 'lte', 'more than': 'gt', 'at least': 'gte', exactly: 'eq' }[match[2].toLowerCase()], value: Number(match[3]) },
+    }] })
+  }
+  if (/\b(?:first week|last friday|a few months|recent orders)\b|\b\d{1,2}\/\d{1,2}\b/.test(normalized) && !/^(?:show|open|highlight) recent orders[.!]?$/.test(normalized)) {
+    return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'needs_clarification', goals: [], clarification: { question: 'Specify the reporting period using YYYY-MM-DD dates.', missingFields: ['dateRange'] } })
+  }
 
   const separator = /\s*(?:,\s*)?(?:and\s+)?\b(then|before|after)\s+(?=(?:show|find|list|inspect|analyze|generate|open|compare|increase|decrease|set|cancel|update|mark|change|display|activate|deactivate|create|edit)\b)/i
   const sequence = text.split(separator)
@@ -73,6 +119,11 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     const left = parseLocalIntent(first, context, referenceTime)
     let right = parseLocalIntent(second, context, referenceTime)
     if (right.clarification?.missingFields.includes('reportType')) {
+      const investigation = left.goals.find((item) => item.parameters.query)
+      if (investigation) right = interpretedIntentSchema.parse({
+        schemaVersion: 1, status: 'understood',
+        goals: [investigationReportGoal(investigation.parameters.query, { format: /\bcsv\b/i.test(second) ? 'csv' : 'pdf', download: /\b(pdf|csv|download|export)\b/i.test(second) })],
+      })
       const analysis = left.goals.find((item) => ['analyze_order_failures', 'analyze_sales', 'analyze_customer_activity'].includes(item.type))
       if (analysis) {
         const { outputPreference, failureCode, ...scope } = analysis.parameters
@@ -84,13 +135,29 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     }
     if (left.status !== 'understood') return left
     if (right.status !== 'understood') return right
+    const orderedGoals = (operator.toLowerCase() === 'after' ? [...right.goals, ...left.goals] : [...left.goals, ...right.goals]).map((goal, index) => ({ ...goal, goalId: `goal-${index + 1}` }))
     return interpretedIntentSchema.parse({
       schemaVersion: 1, status: 'understood', ordered: true,
-      goals: operator.toLowerCase() === 'after' ? [...right.goals, ...left.goals] : [...left.goals, ...right.goals],
+      goals: orderedGoals,
+      relationships: orderedGoals.slice(1).map((goal, index) => ({ type: 'before', fromGoal: orderedGoals[index].goalId, toGoal: goal.goalId })),
     })
   }
 
   const goals = []
+  const cities = text.match(/^(?:show|find|list) (active |inactive )?customers from ([\p{L} .-]+) or ([\p{L} .-]+?)[.!]?$/iu)
+  if (cities) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [{ type: 'inspect_customers', parameters: {
+    cityIn: cities[2].trim() + ',' + cities[3].trim(), ...(cities[1] ? { status: cities[1].trim().toLowerCase() } : {}),
+  } }] })
+  const ranked = normalized.match(/^(?:find|show) the top (two|three|four|five|[2-5]) products by merchandise sales(?: (?:from|for) (.+?))? and compare them[.!]?$/)
+  if (ranked) {
+    const count = Number(ranked[1]) || ({ two: 2, three: 3, four: 4, five: 5 })[ranked[1]]
+    const filters = { range: 'all_time', ...extractRange(normalized, referenceTime), rankBy: 'merchandiseSalesPaise' }
+    if (ranked[2] && !extractRange(normalized, referenceTime).range) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'needs_clarification', goals: [], clarification: { question: 'Specify a supported reporting period for the ranking.', missingFields: ['dateRange'] } })
+    return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
+      { goalId: 'goal-1', type: 'analyze_product_performance', parameters: { query: { investigationType: 'product_performance', filters, limit: count + 1 } } },
+      { goalId: 'goal-2', type: 'compare_products', parameters: {}, selection: { fromGoal: 'goal-1', type: 'top_products', count } },
+    ] })
+  }
   const reportClause = reportRequestClause(normalized)
   const reportType = reportClause && (reportTypeFor(reportClause) || reportTypeFor(normalized))
   const stockRequest = reportClause ? normalized.replace(reportClause, '') : normalized
@@ -98,6 +165,8 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
     ? Object.fromEntries(Object.entries(context.activeFilters || {}).filter(([key, value]) => ['range','startDate','endDate'].includes(key) && typeof value === 'string'))
     : {}
   const range = { ...currentDate, ...extractRange(normalized, referenceTime) }
+  const investigation = parseInvestigationObjective(text, range, context)
+  if (investigation) return interpretedIntentSchema.parse(investigation)
   const customer = parseCustomerObjective(text, range, context)
   if (customer) return interpretedIntentSchema.parse(customer)
   const section = [
@@ -113,7 +182,7 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   if (!section && /\b(open|show|go to|navigate (?:to|the))\b/.test(normalized) && /\bdashboard\b/.test(normalized)) {
     goals.push(goal('navigate_workspace',{ route:'/dashboard', filters:range }))
   }
-  const workspace = normalized.match(/^(?:open|go to|navigate to) (?:the )?(orders|workflows|profile)[.!]?$/)?.[1]
+  const workspace = normalized.match(/^(?:open|go to|navigate to) (?:the )?(orders|workflows|profile|analytics)[.!]?$/)?.[1]
   if (workspace) goals.push(goal('navigate_workspace', { route: `/${workspace}`, filters: {} }))
   if (!section && /\b(open|show|go to|navigate (?:to|the))\b/.test(normalized) && /\binventory\b/.test(normalized) && !/\b(low[-\s]?stock|restock\w*|out of stock)\b/.test(normalized)) {
     goals.push(goal('navigate_workspace',{ route:'/inventory', filters: context.activeFilters ? Object.fromEntries(Object.entries(context.activeFilters).map(([key,value])=>[key,String(value)]).filter(([key])=>key==='stockStatus'||key==='category'||key==='status')) : {} }))

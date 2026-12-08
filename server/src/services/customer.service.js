@@ -46,6 +46,7 @@ export async function listCustomers(filters, auth) {
     filter.$or = fields.map((field) => ({ [field]: pattern }))
   }
   if (city) filter.city = new RegExp('^' + escapeRegex(city) + '$', 'i')
+  if (filters.cityIn) filter.city = { $in: filters.cityIn.split(',').map((value) => new RegExp('^' + escapeRegex(value) + '$', 'i')) }
   if (state) filter.state = new RegExp('^' + escapeRegex(state) + '$', 'i')
   if (status) filter.status = status
   if (customerSinceFrom || customerSinceTo) {

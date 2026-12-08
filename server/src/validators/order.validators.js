@@ -1,11 +1,15 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
+import { logicalFilterSchema } from '../engine/logicalFilters.js'
 import { isAvailableBusinessDate } from '../utils/dateRange.js'
 import { ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_METHODS, FAILURE_CODES } from '../constants/businessStatuses.js'
 
 const objectIdSchema = z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), 'Invalid MongoDB identifier')
 
 export const orderListQuerySchema = z.object({
+  logic: z.union([z.string().max(600).transform((value) => { try { return JSON.parse(value) } catch { return null } }), logicalFilterSchema('orders')]).pipe(logicalFilterSchema('orders')).optional(),
+  excludeStatus: z.enum(ORDER_STATUSES).optional(),
+  excludeFailureCode: z.enum(FAILURE_CODES).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
   search: z.preprocess((value) => value === '' ? undefined : value, z.string().trim().min(1).max(120).optional()),

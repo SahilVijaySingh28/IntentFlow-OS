@@ -1,4 +1,8 @@
+import { investigationGoalTypes } from './investigationIntent.js'
+import { advancedReportTypes, investigationSchema } from '../validators/investigation.validators.js'
+
 const outcomes = {
+  ...Object.fromEntries(Object.keys(investigationGoalTypes).map((type) => [type, 'analytical_investigation'])),
   inspect_orders: 'filtered_orders',
   inspect_order: 'order_details',
   analyze_order_failures: 'failure_analysis',
@@ -41,7 +45,8 @@ export function rangeParameters({ range = 'all_time', startDate, endDate }) {
 }
 
 export function resolveGoals(goals = []) {
-  return goals.map(({ type, parameters = {}, outputPreference }) => {
+  return goals.map(({ type, parameters = {}, outputPreference, condition, goalId, selection }) => {
+    if (Object.hasOwn(investigationGoalTypes, type)) return { type: 'analytical_investigation', parameters: investigationSchema.parse(parameters.query), preference: outputPreference, goalId }
     const { reference, requiresConfirmation, outputPreference: preference, download, ...scope } = parameters
     if (!Object.hasOwn(outcomes, type)) throw new Error('This objective contains an unsupported goal.')
     if (type === 'inspect_orders' || type === 'analyze_order_failures' || type === 'analyze_sales') {
@@ -59,7 +64,8 @@ export function resolveGoals(goals = []) {
       Object.assign(scope, orderIdentity(parameters))
     }
     if (scope.productIds) scope.productIds = scope.productIds.map((id) => id.toLowerCase())
-    return { type: outcomes[type], parameters: scope, preference: outputPreference || preference,
-      download: type === 'generate_report' && scope.format === 'pdf' && download === true }
+    if (scope.investigation) scope.investigation = investigationSchema.parse(scope.investigation)
+    return { type: outcomes[type], parameters: scope, condition, goalId, selection, preference: outputPreference || preference,
+      download: type === 'generate_report' && (scope.format === 'pdf' || Object.hasOwn(advancedReportTypes, scope.reportType)) && download === true }
   })
 }

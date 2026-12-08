@@ -41,6 +41,7 @@ export function buildRecoveryPlan(workflow, auth, refreshConfirmation) {
     if (step.status === 'completed') continue
     step.dependsOn = step.dependsOn.map((id) => id === sourceId ? newStepId : id)
     step.parameters = refreshBindings(step.parameters, sourceId, newStepId)
+    if (step.condition) step.condition = refreshBindings(step.condition, sourceId, newStepId)
   }
   steps.splice(steps.indexOf(mutation), 0, { ...plan[0], stepId: newStepId, dependsOn: [sourceId, ...source.dependsOn] })
   validateWorkflowPlan(steps)

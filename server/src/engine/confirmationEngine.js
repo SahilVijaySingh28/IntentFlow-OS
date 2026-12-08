@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { evaluateCondition } from './conditions.js'
 import AppError from '../utils/AppError.js'
 import { stableSerialize } from './factStore.js'
 import { getProductById } from '../services/product.service.js'
@@ -48,7 +49,7 @@ export async function previewMutation(actionId, parameters, auth) {
 function confirmationHash(workflow, confirmation) {
   return crypto.createHash('sha256').update(stableSerialize({
     workflowId: String(workflow._id), owner: String(workflow.userId), planVersion: workflow.planVersion,
-    plan: workflow.plan.map(({ stepId, actionId, parameters, dependsOn }) => ({ stepId, actionId, parameters, dependsOn: [...dependsOn] })),
+    plan: workflow.plan.map(({ stepId, actionId, parameters, dependsOn, condition }) => ({ stepId, actionId, parameters, dependsOn: [...dependsOn], ...(condition ? { condition } : {}) })),
     id: confirmation.id, expiresAt: confirmation.expiresAt, preview: confirmation.preview,
   })).digest('hex')
 }
@@ -57,7 +58,8 @@ export function createConfirmation(workflow, step, parameters, preview) {
   const confirmation = {
     id: crypto.randomUUID(), status: 'pending', planVersion: workflow.planVersion, approvingUserId: String(workflow.userId),
     expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
-    preview: [{ stepId: step.stepId, actionId: step.actionId, actionName: step.description, parameters, preview }],
+    preview: [{ stepId: step.stepId, actionId: step.actionId, actionName: step.description, parameters, preview,
+      ...(step.condition ? { condition: step.resultSummary.condition } : {}) }],
   }
   return { ...confirmation, canonicalHash: confirmationHash(workflow, confirmation) }
 }
@@ -74,6 +76,10 @@ export async function checkConfirmation(workflow, auth, { checkTarget = true, st
       stableSerialize(entry.parameters) !== stableSerialize(parameters))) throw stale()
   if (checkTarget) {
     const current = await previewMutation(entry.actionId, entry.parameters, auth)
+    const target = workflow.plan.find((item) => item.stepId === entry.stepId)
+    if (target?.condition && !evaluateCondition(target.condition.predicate, {
+      stock: current.currentStock, expectedVersion: current.recordVersion, id: current.productId,
+    }).met) throw stale()
     if (stableSerialize(current) !== stableSerialize(entry.preview)) throw stale()
   }
   return confirmation

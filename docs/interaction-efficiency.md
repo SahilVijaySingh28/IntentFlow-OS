@@ -53,3 +53,23 @@ The authenticated failed-order PDF workflow reused its verified failure analysis
 | Timeline and Action History | Chrome rendered the plan dependency graph and the workflow’s first 20 persisted audit rows. |
 
 The stock and fault-injection scenarios used a local disposable database. The Atlas seed was preserved. Report verification created authorized report snapshots.
+
+## Step 16 compound measurements
+
+Both methods began on the default Analytics workspace after authentication. The manual path selected the type and filters, ran the investigation, generated the PDF report, opened it, and downloaded it. The intent path opened the command palette, entered the objective and chose Run objective. The timing ended at download capture, after the reports had been persisted. The served production build used a loopback proxy and disposable MongoDB fixtures.
+
+| Equivalent outcome | Manual interactions | Intent interactions | Manual elapsed trials | Intent elapsed trials |
+| --- | ---: | ---: | --- | --- |
+| Last-month insufficient-stock failures, affected customers and associated products currently requiring restocking, with PDF | 8 | 3 | 475 ms, 303 ms | 521 ms, 437 ms |
+| This month's sales and order failures compared with last month, with PDF | 7 | 3 | 348 ms, 311 ms | 388 ms, 385 ms |
+
+For each scenario, the recorded manual and intent report queries, metrics, and tables were identical on the static fixture. The intent runs used fewer interactions. The manual median was faster for both trials. The timings are local observations and include browser automation and download overhead.
+
+| Plan | Candidate actions | Scheduled actions | Actual reused facts | Estimated cost before → after |
+| --- | ---: | ---: | ---: | ---: |
+| Failure and inventory report | 6 | 5 | 1 | 17 → 12 |
+| Business period comparison report | 6 | 5 | 1 | 15 → 11 |
+
+The shared planner reused the separately requested investigation for report generation. The five scheduled actions were one analysis, presentation of the investigation, report generation, report presentation, and download. The recorded costs are planner estimates. [Step 16 verification](step-16-verification.md)
+
+A repeat after adjusting the PDF labels produced the same interaction and plan counts. The failure and inventory report measured 480 ms and 380 ms manually and 519 ms and 419 ms by intent. The period comparison measured 334 ms and 361 ms manually and 469 ms and 418 ms by intent.

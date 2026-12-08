@@ -49,7 +49,7 @@ function Result({ step, data }) {
   const filters = data?.result?.filters
   const pending = step.resultSummary?.pendingCommand
   if (pending) return <p className="text-xs">Pending browser command <code>{pending.command}</code>{pending.parameters?.route && <> for {pending.parameters.route}</>}</p>
-  if (step.resultSummary?.browserVerified) return <p className="text-xs text-emerald-500">{step.resultSummary.observedState?.downloadInitiated ? 'PDF download initiated' : 'Browser state verified'}</p>
+  if (step.resultSummary?.browserVerified) return <p className="text-xs text-emerald-500">{step.resultSummary.observedState?.downloadInitiated ? 'Report download initiated' : 'Browser state verified'}</p>
   if (!summary) return null
   return (
     <div className="space-y-1 text-xs">
@@ -105,10 +105,13 @@ export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExec
         </form>}
       </div>}
       <Confirmation confirmation={workflow.confirmation} />
+      {clarification?.resolved && <p className="text-xs">Already provided: {Object.entries(clarification.resolved).map(([field, value]) => `${field}: ${value}`).join(', ')}.</p>}
       <ol className="space-y-2">
         {plan.map((step, index) => (
           <li key={step.stepId} className="space-y-1 rounded-md border border-[var(--border)] p-2">
             <p className="text-sm font-medium">{index + 1}. {step.description}</p>
+            {step.condition && <p className="text-xs">Condition: stock {({ lt: 'below', lte: 'at most', gt: 'above', gte: 'at least', eq: 'equal to', neq: 'different from' })[step.condition.predicate.operator]} {step.condition.predicate.value} units.</p>}
+            {step.resultSummary?.condition && <p className="text-xs">Observed stock: {step.resultSummary.condition.observed} units. {step.resultSummary.condition.met ? 'Condition met.' : 'Condition not met; this action was skipped.'}</p>}
             <p className="text-xs text-[var(--text-muted)]">{statusLabel(step.status)}
               {step.dependsOn?.length > 0 && ` · requires ${step.dependsOn.map((id) => `step ${plan.findIndex((item) => item.stepId === id) + 1}`).join(', ')}`}
             </p>

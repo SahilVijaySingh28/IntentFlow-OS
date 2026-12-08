@@ -1,13 +1,15 @@
 import { listActions } from './actionRegistry.js'
+import { orderSemanticGoals } from './goalOrdering.js'
 import { resolveGoals } from './goalResolver.js'
 import { FactStore, factIdentity } from './factStore.js'
 import { missingActionPermissions } from './permissionEngine.js'
-import { validateStepParameters } from './workflowValidator.js'
+import { validateStepParameters, outputReference } from './workflowValidator.js'
 
 const MAX_STEPS = 40
 const MAX_CANDIDATES = 256
 
 export function planWorkflow(intent, context, auth, referenceTime = new Date()) {
+  intent = { ...intent, goals: orderSemanticGoals(intent.goals, intent.relationships), ordered: intent.ordered || Boolean(intent.relationships?.length) }
   const started = performance.now()
   const outcomes = resolveGoals(intent.goals)
   const actions = listActions().filter((action) => action.plan)
@@ -77,12 +79,20 @@ export function planWorkflow(intent, context, auth, referenceTime = new Date()) 
   let plannedFacts = new FactStore()
   const presentations = []
   const seenPresentations = new Set()
+  const goalRoots = new Map()
   function appendPresentation(presentation) {
     const key = `${presentation.type}:${presentation.source}`
     if (seenPresentations.has(key)) return
     seenPresentations.add(key)
     const state = { steps, facts: new FactStore(), reused: [] }
+    const offset = steps.length
     const opened = build(presentation, state)
+    if (presentation.condition) {
+      for (const step of state.steps.slice(offset)) {
+        step.condition = presentation.condition
+        step.dependsOn = [...new Set([...step.dependsOn, presentation.condition.fromStep])]
+      }
+    }
     if (presentation.download) {
       const download = build({ ...presentation, type: 'report_download_requested', download: false }, state)
       download.dependsOn.push(opened.stepId)
@@ -91,12 +101,30 @@ export function planWorkflow(intent, context, auth, referenceTime = new Date()) 
   }
   for (const outcome of outcomes) {
     const state = { steps, facts: plannedFacts, reused: [] }
+    if (outcome.selection) {
+      const source = goalRoots.get(outcome.selection.fromGoal)
+      if (!source) throw new Error('A result selection needs an earlier verified ranking.')
+      barrier = [...new Set([...barrier, source.stepId])]
+      const selected = build({ type: 'selected_product_ids', parameters: { reference: outputReference(source, 'reference'), count: outcome.selection.count } }, state)
+      barrier = [...new Set([...barrier, selected.stepId])]
+      outcome.parameters = { productIds: outputReference(selected, 'productIds') }
+    }
     const root = build(outcome, state)
+    if (outcome.goalId) goalRoots.set(outcome.goalId, root)
+    if (outcome.selection) outcome.parameters = { productIds: outputReference(root, 'productIds') }
+    if (outcome.condition) {
+      const lookup = root.actionId === 'inventory.get' ? root :
+        state.steps.find((step) => step.stepId === root.parameters.expectedVersion?.fromStep)
+      if (lookup?.actionId !== 'inventory.get') throw new Error('A stock condition requires a product lookup.')
+      const gate = { fromStep: lookup.stepId, predicate: outcome.condition }
+      if (root !== lookup) root.condition = gate
+      outcome.gate = gate
+    }
     steps.splice(0, steps.length, ...state.steps)
     plannedFacts = state.facts
     reusedFacts += state.reused.length
     removedRedundantActions.push(...state.reused)
-    const presentation = presentationFor(outcome, root)
+    const presentation = outcomes.some((item) => item.selection?.fromGoal && item.selection.fromGoal === outcome.goalId) ? null : presentationFor(outcome, root)
     if (presentation) {
       if (intent.ordered) appendPresentation(presentation)
       else presentations.push(presentation)
@@ -143,6 +171,7 @@ function presentationFor(outcome, root) {
     customer_orders: 'customer_orders_command',
     customer_activity: 'customer_activity_command',
     customer_comparison: 'customer_comparison_command',
+    analytical_investigation: 'investigation_command',
     generated_report: 'report_detail_command',
     report_result: 'report_detail_command',
   }
@@ -152,9 +181,10 @@ function presentationFor(outcome, root) {
     type,
     parameters: type === 'filter_command'
       ? { route: { inventory_results: '/inventory', customer_results: '/customers' }[outcome.type] || '/orders',
-        ...Object.fromEntries(Object.entries(outcome.parameters).map(([key, value]) => [key, String(value)])) }
+        ...Object.fromEntries(Object.entries(outcome.parameters).map(([key, value]) => [key, key === 'logic' ? JSON.stringify(value) : String(value)])) }
       : { ...outcome.parameters, mutation: root.requiresConfirmation },
     source: root.stepId,
+    condition: outcome.gate,
     download: outcome.download,
   }
 }

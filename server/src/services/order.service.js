@@ -1,4 +1,5 @@
 import mongoose from 'mongoose'
+import { logicalMongoFilter } from '../engine/logicalFilters.js'
 import Order from '../models/Order.js'
 import Customer from '../models/Customer.js'
 import ActionLog from '../models/ActionLog.js'
@@ -72,6 +73,8 @@ export async function listOrders(filters, authContext, referenceTime) {
   if (filters.paymentStatus) filter.paymentStatus = filters.paymentStatus
   if (filters.paymentMethod) filter.paymentMethod = filters.paymentMethod
   if (filters.failureCode) filter.failureCode = filters.failureCode
+  if (filters.excludeStatus) filter.status = { ...(filters.status ? { $eq: filters.status } : {}), $ne: filters.excludeStatus }
+  if (filters.excludeFailureCode) filter.failureCode = { ...(filters.failureCode ? { $eq: filters.failureCode } : {}), $ne: filters.excludeFailureCode }
   if (filters.customerId) filter.customerId = new mongoose.Types.ObjectId(filters.customerId)
   if (filters.productId) filter['items.productId'] = new mongoose.Types.ObjectId(filters.productId)
   if (filters.range && (filters.range !== 'all_time' || referenceTime || filters.asOf)) {
@@ -98,6 +101,7 @@ export async function listOrders(filters, authContext, referenceTime) {
       ...(customerIds.length ? [{ customerId: { $in: customerIds.map((customer) => customer._id) } }] : []),
     ]
   }
+  if (filters.logic) filter.$and = [logicalMongoFilter('orders', filters.logic)]
 
   const sortDirection = filters.sortOrder === 'asc' ? 1 : -1
   const sort = { [filters.sortBy]: sortDirection }

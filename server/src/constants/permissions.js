@@ -52,7 +52,8 @@ export const ROLE_PERMISSIONS = Object.freeze({
 })
 
 export function getPermissionsForRole(role) {
-  return ROLE_PERMISSIONS[role] ? [...ROLE_PERMISSIONS[role]] : []
+  return typeof role === 'string' && Object.hasOwn(ROLE_PERMISSIONS, role)
+    ? [...ROLE_PERMISSIONS[role]] : []
 }
 
 export function hasPermission(authContext, permission) {

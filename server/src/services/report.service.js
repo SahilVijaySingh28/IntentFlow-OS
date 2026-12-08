@@ -6,7 +6,11 @@ import AppError from '../utils/AppError.js'
 import { buildDateRange } from '../utils/dateRange.js'
 import { getSalesSummary, getTopProducts, getFailureAnalysis } from './analytics.service.js'
 import { getInventoryHealth, getLowStockProducts, compareProducts } from './product.service.js'
-import { requireReportGenerate, requireReportPermission, requireReportAccess, canReadCustomerActivityReport } from '../policies/report.policy.js'
+import { requireReportGenerate, requireReportPermission, requireReportAccess, canReadCustomerActivityReport, canRetrieveReport } from '../policies/report.policy.js'
+import { advancedReportTypes } from '../validators/investigation.validators.js'
+import { investigationPermissions } from '../policies/investigation.policy.js'
+import { hasAllPermissions } from '../constants/permissions.js'
+import { buildAdvancedReport } from './advancedReport.service.js'
 import { requireCustomerPermissions, customerActivityRead } from '../policies/customer.policy.js'
 import { getCustomerActivity } from './customer.service.js'
 
@@ -25,7 +29,10 @@ export async function generateReport(input, authContext, referenceTime = new Dat
   let summary
   let recordCount = 0
 
-  if (input.reportType === 'sales' || input.reportType === 'failed_orders') {
+  if (Object.hasOwn(advancedReportTypes, input.reportType)) {
+    summary = await buildAdvancedReport(input.reportType, filters, authContext, referenceTime)
+    recordCount = summary.tables.reduce((sum, table) => sum + table.rows.length, 0)
+  } else if (input.reportType === 'sales' || input.reportType === 'failed_orders') {
     const { range, comparisonRange } = buildDateRange(filters, referenceTime)
     if (input.reportType === 'sales') {
       if (!authContext.permissions?.includes('analytics:read') || !authContext.permissions?.includes('orders:read')) {
@@ -112,7 +119,10 @@ export async function generateReport(input, authContext, referenceTime = new Dat
     userId: new mongoose.Types.ObjectId(authContext.userId),
     workflowId: authContext.workflowId && mongoose.Types.ObjectId.isValid(authContext.workflowId) ? authContext.workflowId : undefined,
     title: { failed_orders: 'Failed Orders Report', sales: 'Sales Report', inventory: 'Inventory Report', low_stock: 'Low Stock Report',
-      product_comparison: 'Product Comparison Report', customer_activity: 'Customer Activity Report' }[input.reportType],
+      product_comparison: 'Product Comparison Report', customer_activity: 'Customer Activity Report',
+      order_failure_analysis: 'Order Failure Analysis', inventory_failure_impact: 'Inventory Failure Impact', customer_failure_analysis: 'Customer Failure Analysis',
+      product_performance: 'Product Performance Report', customer_segments: 'Customer Segmentation Report',
+      business_period_comparison: 'Business Period Comparison', cross_module_investigation: 'Cross-Module Investigation Report' }[input.reportType],
     reportType: input.reportType,
     format: input.format,
     filters,
@@ -145,10 +155,16 @@ export async function listReports(filters, authContext) {
   requireReportPermission(authContext, 'reports:read_own')
   const query = {}
   if (!authContext.permissions.includes('reports:read_all')) query.userId = new mongoose.Types.ObjectId(authContext.userId)
-  if (!canReadCustomerActivityReport(authContext)) {
-    if (filters.reportType === 'customer_activity') throw new AppError(403, 'FORBIDDEN', 'The underlying customer activity permission is unavailable.')
-    query.reportType = filters.reportType || { $ne: 'customer_activity' }
-  } else if (filters.reportType) query.reportType = filters.reportType
+  const restricted = Object.entries(advancedReportTypes).filter(([, type]) => !hasAllPermissions(authContext, investigationPermissions(type))).map(([reportType]) => reportType)
+  if (!canReadCustomerActivityReport(authContext)) restricted.push('customer_activity')
+  if (restricted.includes(filters.reportType)) throw new AppError(403, 'FORBIDDEN', 'The underlying business-data permission is unavailable.')
+  if (filters.reportType) query.reportType = filters.reportType
+  else if (restricted.length) query.reportType = { $nin: restricted }
+  const allowedOptional = [
+    ...(!authContext.permissions.includes('inventory:read') ? ['productId', 'category', 'productStatus', 'stockStatus'] : []),
+    ...(!canReadCustomerActivityReport(authContext) ? ['customerId', 'city', 'state', 'customerStatus'] : []),
+  ]
+  for (const key of allowedOptional) query['summary.investigation.filters.' + key] = { $exists: false }
   if (filters.status) query.status = filters.status
 
   const [reports, totalRecords] = await Promise.all([
@@ -156,7 +172,7 @@ export async function listReports(filters, authContext) {
     Report.countDocuments(query),
   ])
   return {
-    reports: reports.map((report) => serializeReport(report, authContext)),
+    reports: reports.filter((report) => canRetrieveReport(authContext, report)).map((report) => serializeReport(report, authContext)),
     pagination: { page: filters.page, limit: filters.limit, totalRecords, totalPages: totalRecords ? Math.ceil(totalRecords / filters.limit) : 0 },
   }
 }

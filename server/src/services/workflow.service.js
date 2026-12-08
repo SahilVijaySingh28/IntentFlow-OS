@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import mongoose from 'mongoose'
 import Workflow from '../models/Workflow.js'
 import { interpretIntent } from '../engine/intentInterpreter.js'
+import { semanticValidateIntent } from '../engine/intentValidator.js'
 import { validateContextSnapshot } from '../engine/contextResolver.js'
 import { planWorkflow } from '../engine/workflowPlanner.js'
 import { validateWorkflowPlan } from '../engine/workflowValidator.js'
@@ -100,6 +101,30 @@ export async function planWorkflowRequest(input, authContext, config, { auto = f
 
   const previous = await findExisting()
   if (previous) return previous
+  const correction = /^(?:actually,?\s*)?change (?:the )?quantity to (\d+)[.!]?$/i.exec(input.objective)
+  if (correction) {
+    const target = context.previousWorkflowId && await Workflow.findOne({ _id: context.previousWorkflowId, userId: auth.userId,
+      updatedAt: { $gte: new Date(Date.now() - 60 * 60_000) }, status: { $in: ['pending', 'awaiting_confirmation'] }, cancellationRequestedAt: null })
+    if (!target || target.plan.some((step) => step.mutatesState && ['completed', 'running', 'uncertain'].includes(step.status)) || target.interpretedIntent.goals?.length !== 1 || target.interpretedIntent.goals[0].type !== 'update_stock') {
+      throw new AppError(409, 'CORRECTION_UNAVAILABLE', 'Choose an unexecuted stock-change workflow. Completed changes require a new objective and approval.')
+    }
+    if ((target.revisions || []).length >= 6) throw new AppError(409, 'CORRECTION_LIMIT', 'Start a new objective after six revisions.')
+    const goal = target.interpretedIntent.goals[0]
+    const intent = { ...semanticValidateIntent({ schemaVersion: 1, status: 'understood', goals: [{ ...goal, parameters: { ...goal.parameters, quantity: Number(correction[1]) } }] }, target.contextSnapshot, auth), source: 'correction' }
+    const revised = preparePlan(intent, target.contextSnapshot, auth, target.referenceTime, target.originalIntent)
+    if (!revised.permission.allowed) throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The corrected objective requires current inventory permissions.')
+    const revision = { from: target.planVersion, to: target.planVersion + 1, reason: 'quantity_corrected', previousQuantity: goal.parameters.quantity, quantity: Number(correction[1]), approvalInvalidated: Boolean(target.confirmation) }
+    const updated = await Workflow.findOneAndUpdate({ _id: target._id, userId: auth.userId, __v: target.__v, status: target.status, cancellationRequestedAt: null }, {
+      $set: { interpretedIntent: intent, plan: revised.plan, totalSteps: revised.plan.length, completedSteps: 0, failedSteps: 0, stepResults: {},
+        status: 'pending', executionMode: revised.policy.mode, currentStepId: revised.plan[0].stepId,
+        revisions: [...(target.revisions || []), revision], metrics: revised.metrics },
+      $unset: { confirmation: 1, startedAt: 1, completedAt: 1, error: 1, executionId: 1, leaseUntil: 1, continuationPending: 1 },
+      $inc: { __v: 1, planVersion: 1 },
+    }, { returnDocument: 'after', runValidators: true })
+    if (!updated) throw new AppError(409, 'WORKFLOW_STATE_CHANGED', 'The objective changed while applying the correction.')
+    await auditWorkflow(updated, auth, [{ eventType: 'workflow_replanned', status: 'completed', outputSummary: revision }])
+    return responseFor(updated, 'revised', revised.permission)
+  }
   const interpretationStart = performance.now()
   const reference = await resolveWorkflowReference(input.objective, context, auth)
   if (reference?.scopeReference) referenceTime = reference.scopeReference
@@ -186,6 +211,19 @@ export async function clarifyWorkflow(workflowId, input, authContext) {
   }
   if (new Date(active.expiresAt) <= new Date()) throw new AppError(409, 'CLARIFICATION_EXPIRED', 'That clarification has expired. Submit the objective again.')
   const interpreted = await resolveNamedCustomers(applyClarification(workflow, input.answer, auth), auth)
+  if (interpreted.status === 'needs_clarification' && active.kind === 'stock') {
+    if ((active.round || 1) >= 6) throw new AppError(409, 'CLARIFICATION_LIMIT', 'Start a new objective after six clarification rounds.')
+    if (interpreted.clarification.resolved?.sku) await getProductBySku(interpreted.clarification.resolved.sku, auth)
+    const next = { ...active, ...interpreted.clarification, id: crypto.randomUUID(), round: (active.round || 1) + 1, planVersion: workflow.planVersion + 1 }
+    const updated = await Workflow.findOneAndUpdate({ ...query, __v: workflow.__v, status: 'awaiting_clarification',
+      'clarification.id': active.id, 'clarification.expiresAt': { $gt: new Date().toISOString() } }, {
+      $set: { clarification: next, interpretedIntent: interpreted }, $inc: { __v: 1, planVersion: 1 },
+    }, { returnDocument: 'after', runValidators: true })
+    if (!updated) throw new AppError(409, 'CLARIFICATION_INVALID', 'That clarification changed while processing the answer.')
+    await auditWorkflow(updated, auth, [{ eventType: 'clarification_received', status: 'completed' },
+      { eventType: 'clarification_requested', status: 'started', outputSummary: { round: next.round, missingFields: next.missingFields } }])
+    return serializeWorkflow(updated, auth)
+  }
   if (active.kind === 'customer' && !interpreted.permissionIssues?.length) await getCustomerByCode(input.answer.trim().toUpperCase(), auth, { publicOnly: true })
   const planned = preparePlan(interpreted, workflow.contextSnapshot, auth, workflow.referenceTime, workflow.originalIntent)
   if (!planned.permission.allowed || planned.policy.mode === 'restricted') {
@@ -262,6 +300,7 @@ export function serializeWorkflow(workflow, auth, summaryOnly = false) {
       risk: getAction(step.actionId)?.risk, nextRetryAt: step.nextRetryAt || null, durationMs: workflow.stepResults?.[step.stepId]?.durationMs,
       requiredPermissions: actionPermissions(step), mutatesState: step.mutatesState, executionTarget: step.executionTarget,
       parameters: visible ? step.parameters : undefined, resultSummary: visible ? step.resultSummary : undefined,
+      condition: visible ? step.condition : undefined,
       writeAttempt: visible ? step.writeAttempt : undefined,
       error: visible ? step.error || null : null, startedAt: step.startedAt || null, completedAt: step.completedAt || null,
     })),

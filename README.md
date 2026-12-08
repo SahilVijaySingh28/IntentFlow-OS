@@ -4,7 +4,7 @@
 
 Spectov Hackathon 2026 · Web Development · **SNH-WD-05 WebIntentOS**
 
-IntentFlow OS turns natural-language objectives into verified operations in an authenticated business workspace. Dashboard, Orders, Inventory, Customers, and Reports are available alongside Ask IntentFlow.
+IntentFlow OS turns natural-language objectives into verified operations in an authenticated business workspace. Dashboard, Orders, Inventory, Customers, Business Analytics, and Reports are available alongside Ask IntentFlow.
 
 **Deployment status** · Hosting configuration is prepared. The public app and API URLs are pending deployment. See the [deployment guide](docs/deployment.md) and [source repository](https://github.com/SahilVijaySingh28/IntentFlow-OS).
 
@@ -32,6 +32,7 @@ A task such as analyzing failed orders and exporting a report can require severa
 4. In Inventory, select three products and enter `Compare these selected products`. Use **Preview plan** if you want to review before execution.
 5. For a sensitive demonstration on an approved disposable product, say `Increase the stock of this product by 50 units`. Review the exact change and approve it. For the read-only employee, the same operation is denied.
 6. In Customers, open a profile and say `Show this customer's failed orders` or `Analyze this customer's purchasing activity`. An authorized manager can select two to five profiles and say `Compare these selected customers`.
+7. In Analytics, run an inventory impact investigation or say `Identify products appearing in insufficient-stock failed orders from last month`. Follow up with `Show which of these products require restocking` or `Export this investigation as CSV`.
 
 [Full demo guide](docs/demo-guide.md) · [Live browser evidence](docs/final-verification.md#authenticated-chrome) · [Action inventory](docs/action-registry.md)
 
@@ -84,9 +85,13 @@ Open [localhost:5173](http://localhost:5173). The local API listens on port 5000
 - The Step 15 initial JavaScript chunk is **415.67 kB**. The Customers workspace loads as a separate 25.44 kB chunk. Dashboard charts and the PDF exporter load on demand. [Step 15 verification](docs/step-15-verification.md)
 - The isolated integration suites use disposable loopback MongoDB databases for business writes. Running `npm test` in each package verifies the default suites. [Step 14 baseline](docs/final-verification.md)
 - Customer profiles, purchasing activity, comparison, role-aware changes and PDF reports use the same services as customer intent actions. [Customer management](docs/customer-management.md) · [Customer intent execution](docs/customer-intent-execution.md) · [Architecture gap audit](docs/project-gap-analysis.md)
+- Business Analytics combines recorded failures, customer activity, historical item prices and current stock. Reports can reuse an owned verified result and export bounded PDF or CSV outputs. [Advanced analytics](docs/advanced-analytics.md) · [Investigation workflows](docs/cross-module-investigations.md) · [Advanced reporting](docs/advanced-reporting.md) · [Step 16 verification](docs/step-16-verification.md)
 
 ## Security, limits, and future scope
 
 Access tokens are kept in sessionStorage and expire. Logout clears the active browser session. Sensitive writes use optimistic record versions and server-side confirmation. Recovery preserves verified results and treats possible commits as uncertain. The audit trail records bounded events and is append-oriented at the application level.
 
 Coverage is limited to registered application actions and supported wording. Gemini availability depends on configuration and quota. The demo uses shared synthetic data and the API currently executes workflows in process. Customer deactivation preserves historical orders. Payments, refunds, external fulfillment, and hosted validation remain outside this checkpoint. [Current limitations and next stages](docs/project-gap-analysis.md)
+# Step 17 local update
+
+Intent interpretation includes bounded date and exclusion phrases, ordered goals, verified ranked product selection, one-time stock conditions, recent workflow refinements and multi-round stock clarification. See `docs/advanced-intent-interpretation.md`, `docs/conditional-workflows.md`, `docs/conversational-context.md`, and `docs/intent-evaluation.md` for supported forms and limits. Deployment remains pending.

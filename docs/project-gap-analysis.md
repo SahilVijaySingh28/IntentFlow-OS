@@ -1,5 +1,21 @@
 # IntentFlow OS architecture gap analysis
 
+## Step 16 update
+
+Step 16 was developed on `feature/extended-intentflow` after the locally reviewed Step 15 checkpoint `0ba83a9`. The Step 15 matrix below records the prior state and the following rows capture the changes in scope.
+
+| Capability | Step 16 status | Implementation and remaining scope |
+| --- | --- | --- |
+| Advanced order, product, customer and inventory analysis | Complete | Seven typed investigations combine authorized business relationships using bounded MongoDB aggregation. Current inventory context and recorded associations are explicit. |
+| Period comparison and segmentation | Complete | Two-period comparisons, explicit rate changes, and overlapping deterministic segments. Predictive customer scoring and historical stock remain outside the current data model. |
+| Investigation workspace and drill-down | Complete | `/analytics`, actual result tables and charts, ready-state verification, and exact related record links. |
+| Analytical reports and CSV | Complete | Seven new report types, owned verified analysis reuse, PDF/CSV export and current authorization on historical reports. Report scheduling and workflow-efficiency report generation remain deferred. |
+| Cross-module goals and scoped follow-up | Implemented but limited | Seven structured analytical goals plus verified restocking and CSV references. General conditional objectives and conversational context are scheduled for Step 17. |
+| Planner and optimization | Implemented but limited | The existing planner reused one investigation for each measured compound report. Replacing the planning algorithm is a later stage. |
+| Public deployment | Not implemented | Hosting setup and previous readiness checks remain documented. |
+
+[Step 16 verification](step-16-verification.md) · [Advanced analytics](advanced-analytics.md) · [Cross-module workflows](cross-module-investigations.md) · [Reporting](advanced-reporting.md)
+
 ## Baseline and scope
 
 At the start of Step 15, the worktree was clean on `main` at `889d71b`, two local commits ahead of `origin/main`. Step 14's release and documentation were `9f9944e` and `889d71b`. The Step 13 checkpoint was `847c1d3`.
@@ -80,3 +96,6 @@ The status column describes the Step 15 worktree. Verification distinguishes aut
 - The browser contract independently verifies order page loads, workspace filters, comparison order and the committed profile version. Empty filter objects are normalized after persistence so unfiltered list workflows continue correctly.
 - The existing `workflow_efficiency` Report enum remains outside the generation schema. Some legacy report schemas admit CSV, while the UI exports PDF only. The three internal inventory/analytics actions have handlers and verification, but current natural-language goals use other outcomes. Action History is a manual workspace. These are declared availability boundaries for future work.
 - Keep `889d71b` as the known Step 14 submission checkpoint. After reviewing Step 15, use a separate development branch for Step 16. The next stage covers cross-module investigations, customer and sales analytics, and expanded reporting.
+# Step 17 update
+
+Advanced intent semantics now cover bounded exclusions, explicit ordering, ranked result selection, one-time product stock conditions, recent-result date refinements, pending stock corrections and multi-stage stock clarification. General Boolean query trees, arbitrary condition fields, else branches, continuous monitoring, broad conversational corrections and autonomous planning remain gaps. Step 18 planning algorithms and deployment remain pending.

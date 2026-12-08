@@ -49,6 +49,7 @@ export function browserEvidenceMatches(command, seen) {
     openCustomerOrders: ['resourceId', 'section', 'filters'],
     openCustomerActivity: ['resourceId', 'section', 'filters'],
     showCustomerComparison: ['customerIds', 'filters'],
+    openInvestigation: ['investigationReference'],
     downloadReport: ['resourceId', 'downloadInitiated'], highlightSection: ['filters', 'section'],
   }
   if (!Object.hasOwn(allowed, command.command) || Object.keys(seen).some((field) =>
@@ -83,6 +84,8 @@ export function browserEvidenceMatches(command, seen) {
     }
     case 'openReport':
       return seen.route === '/reports' && seen.resourceId === p.reportId
+    case 'openInvestigation':
+      return seen.route === '/analytics' && seen.investigationReference === p.reference
     case 'downloadReport':
       return seen.route === '/reports' && seen.resourceId === p.reportId && seen.downloadInitiated === true
     case 'highlightSection':

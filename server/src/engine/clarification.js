@@ -39,8 +39,9 @@ export function applyClarification(workflow, answer, auth) {
     const text = answer.trim().replace(/[.!]$/, '')
     const full = text.match(/^(?:(increase|decrease|set)\s+(?:(?:the\s+)?stock\s+(?:of\s+)?)?)?(?:SKU\s+)?([A-Z\d]+[-_][A-Z\d._/-]+)(?:\s+(?:by|to)\s+(\d+)(?:\s+units?)?)?$/i)
     const amountOnly = text.match(/^(?:by\s+|to\s+)?(\d+)(?:\s+units?)?$/i)
-    if (!full && !amountOnly) fail('Provide only the requested SKU, stock operation or quantity.')
-    const suppliedOperation = full?.[1]?.toLowerCase()
+    const operationOnly = text.match(/^(increase|decrease|set)(?: it| stock| the stock)?$/i)
+    if (!full && !amountOnly && !operationOnly) fail('Provide only the requested SKU, stock operation or quantity.')
+    const suppliedOperation = (full?.[1] || operationOnly?.[1])?.toLowerCase()
     const suppliedSku = full?.[2]?.toUpperCase()
     const suppliedQuantity = full?.[3] ?? amountOnly?.[1]
     if ((oldOperation && suppliedOperation && oldOperation !== suppliedOperation) ||
@@ -48,12 +49,21 @@ export function applyClarification(workflow, answer, auth) {
         (oldSku && suppliedSku && oldSku !== suppliedSku)) {
       fail('The answer changes a detail already specified. Submit a new objective for a different change.')
     }
-    const operation = oldOperation ?? suppliedOperation
-    const sku = oldSku ?? suppliedSku
-    const quantity = Number(oldQuantity ?? suppliedQuantity)
-    if (!operation || !sku || !Number.isSafeInteger(quantity) || quantity < (operation === 'set' ? 0 : 1) || quantity > 1_000_000) {
+    const resolved = workflow.clarification.resolved || {}
+    for (const [key, value] of Object.entries({ operation: suppliedOperation, sku: suppliedSku, quantity: suppliedQuantity === undefined ? undefined : Number(suppliedQuantity) })) {
+      if (value !== undefined && resolved[key] !== undefined && resolved[key] !== value) fail('This answer changes an earlier answer. Use an objective correction instead.')
+    }
+    const operation = oldOperation ?? resolved.operation ?? suppliedOperation
+    const sku = oldSku ?? resolved.sku ?? suppliedSku
+    const rawQuantity = oldQuantity ?? resolved.quantity ?? suppliedQuantity
+    const quantity = rawQuantity === undefined ? undefined : Number(rawQuantity)
+    if (quantity !== undefined && (!Number.isSafeInteger(quantity) || quantity < (operation === 'set' ? 0 : 1) || quantity > 1_000_000)) {
       fail('Provide the stock operation, exact SKU and a valid whole-unit quantity.')
     }
+    const missingFields = [!sku && 'productReference', !operation && 'operation', quantity === undefined && 'quantity'].filter(Boolean)
+    if (missingFields.length) return { schemaVersion: 1, status: 'needs_clarification', goals: [], source: 'clarification',
+      clarification: { question: { productReference: 'Which product should be updated? Enter its SKU.', operation: 'Should stock be increased, decreased or set?', quantity: 'How many units?' }[missingFields[0]],
+        missingFields, resolved: Object.fromEntries(Object.entries({ operation, sku, quantity }).filter(([, value]) => value !== undefined)) } }
     parsed = { schemaVersion: 1, status: 'understood', goals: [{ type: 'update_stock', parameters: { operation, sku, quantity } }] }
   } else if (kind === 'order') {
     const orderNumber = answer.trim().match(/^(?:(?:the )?order\s+)?((?:IFO|IF-ORD|ORD)-[A-Z\d_-]+)[.!]?$/i)?.[1]?.toUpperCase()

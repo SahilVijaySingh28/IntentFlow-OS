@@ -1,8 +1,18 @@
 import { getAction } from './actionRegistry.js'
+import { logicalFilterSchema } from './logicalFilters.js'
+import { getInvestigationSnapshot } from '../services/investigation.service.js'
+import { selectRankedProducts } from './resultSelection.js'
 import { stableSerialize } from './factStore.js'
 import { buildDateRange, businessDateLabel } from '../utils/dateRange.js'
+import { advancedReportTypes } from '../validators/investigation.validators.js'
 
 const same = (first, second) => stableSerialize(first) === stableSerialize(second)
+function logicMatches(module, raw, row) {
+  const logic = logicalFilterSchema(module).parse(raw)
+  const clause = ({ field, operator, value }) => ({ eq: () => row[field] === value, neq: () => row[field] !== value,
+    lt: () => row[field] < value, lte: () => row[field] <= value, gt: () => row[field] > value, gte: () => row[field] >= value })[operator]()
+  return (!logic.all || logic.all.every(clause)) && (!logic.any || logic.any.some(clause)) && (!logic.not || !clause(logic.not))
+}
 
 function requireMatch(condition) {
   if (!condition) throw new Error('The action output did not match the requested state.')
@@ -27,6 +37,25 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
   const readBack = action.verify ? await action.verify(parameters, auth, value) : null
   let summary
   let stored
+  if (action.provides.includes('analytical_investigation')) {
+    const scope = buildDateRange(parameters.filters, auth.workflowReferenceTime).range
+    requireMatch(same(parameters, value.query) && same(value.scope, scope) && value.reference.startsWith(auth.workflowId + ':'))
+    for (const { rows, total, key } of value.tables) {
+      const identity = rows.length && ['orderId', 'customerId', 'productId'].find((field) => Object.hasOwn(rows[0], field))
+      requireMatch(rows.length <= total && rows.length <= 20 && (!identity || new Set(rows.map((row) => row[identity])).size === rows.length))
+      requireMatch(!rows.some((row) => 'email' in row || 'phone' in row || 'costPricePaise' in row || 'unitCostPaise' in row))
+      if (key === 'failedOrders') requireMatch(total === value.summary.failedOrders)
+      if (key === 'associatedProducts') requireMatch(total === value.summary.associatedProducts && rows.every((row) =>
+        row.failedOrders <= value.summary.failedOrders && row.failedItemQuantity >= row.failedOrders))
+      if (key === 'affectedCustomers') requireMatch(total === value.summary.affectedCustomers)
+      if (key === 'failureDistribution') requireMatch(rows.reduce((sum, row) => sum + row.count, 0) === value.summary.failedOrders)
+    }
+    if (Object.hasOwn(value.summary, 'failureRatePercent')) {
+      const { failedOrders, totalOrders, failureRatePercent } = value.summary
+      requireMatch(failedOrders <= totalOrders && failureRatePercent === (totalOrders ? failedOrders / totalOrders * 100 : null))
+    }
+    return { result: value, verification: { verified: true, summary: value.summary } }
+  }
 
   switch (action.verificationKey) {
     case 'customers.list': {
@@ -35,6 +64,7 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
         value.customers.length <= limit && value.summary.totalMatchingCustomers === totalRecords &&
         totalRecords === value.summary.activeCustomers + value.summary.inactiveCustomers)
       for (const item of value.customers) {
+        if (parameters.cityIn) requireMatch(parameters.cityIn.split(',').some((city) => city.toLowerCase() === item.city.toLowerCase()))
         if (parameters.status) requireMatch(parameters.status === item.status)
         if (parameters.search) requireMatch([item.name, item.customerCode, item.city, item.state].some((field) =>
           field.toLowerCase().includes(parameters.search.toLowerCase())))
@@ -111,6 +141,9 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
       if (parameters.status === 'failed') requireMatch(value.summary.matchingFailedOrders === value.pagination.totalRecords)
       const window = parameters.range ? buildDateRange(parameters, auth.workflowReferenceTime).range : null
       for (const row of value.orders) {
+        if (parameters.logic) requireMatch(logicMatches('orders', parameters.logic, row))
+        requireMatch(!parameters.excludeStatus || row.status !== parameters.excludeStatus)
+        requireMatch(!parameters.excludeFailureCode || row.failureCode !== parameters.excludeFailureCode)
         for (const filter of ['status', 'failureCode', 'paymentStatus', 'paymentMethod']) {
           if (parameters[filter]) requireMatch(row[filter] === parameters[filter])
         }
@@ -123,12 +156,18 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
     case 'inventory.list':
       verifyPage(value, value.products, parameters)
       for (const item of value.products) {
+        if (parameters.logic) requireMatch(logicMatches('inventory', parameters.logic, item))
+        requireMatch(!parameters.excludeStatus || item.status !== parameters.excludeStatus)
         if (parameters.category) requireMatch(item.category === parameters.category)
         if (parameters.status) requireMatch(item.status === parameters.status)
         if (parameters.stockStatus) requireMatch(parameters.stockStatus === 'reorder_needed' ? item.stock <= item.reorderLevel : item.stockClassification === parameters.stockStatus)
       }
       summary = { totalMatchingProducts: value.pagination.totalRecords }
       stored = { pagination: value.pagination, products: value.products.slice(0, 10).map(productSummary) }
+      break
+    case 'analytics.selectProducts':
+      requireMatch(same(value, selectRankedProducts(await getInvestigationSnapshot(parameters.reference, auth), parameters.count)))
+      summary = value
       break
     case 'inventory.get':
       requireMatch(parameters.productId ? parameters.productId === value.id : parameters.sku === value.sku)
@@ -155,7 +194,7 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
         same(value.summary.lowestPriceProductIds, value.products.filter((item) => item.pricePaise === lowestPrice).map((item) => item.id)) &&
         same(value.summary.highestStockProductIds, value.products.filter((item) => item.stock === highestStock).map((item) => item.id)))
       summary = { productCount: value.products.length, ...value.summary }
-      stored = { products: value.products.map(productSummary), summary: value.summary }
+      stored = { products: value.products.map(productSummary), productIds: value.products.map((item) => item.id), summary: value.summary }
       break
     }
     case 'inventory.updateStock':
@@ -183,6 +222,13 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
         readBack.status === 'completed' && readBack.recordCount === value.recordCount && same(readBack.filters, parameters.filters) &&
         same(readBack.summary, value.summary))
       if (parameters.analysis) requireMatch(readBack.recordCount === parameters.analysis.totalFailed)
+      if (Object.hasOwn(advancedReportTypes, parameters.reportType)) {
+        const snapshot = readBack.summary
+        requireMatch(snapshot.provenance?.sourceReference === parameters.filters.snapshotRef &&
+          snapshot.investigation?.investigationType === advancedReportTypes[parameters.reportType] &&
+          (!parameters.filters.investigation || same(snapshot.investigation, parameters.filters.investigation)) &&
+          snapshot.tables.reduce((sum, table) => sum + table.rows.length, 0) === readBack.recordCount)
+      }
       if (parameters.reportType === 'customer_activity') {
         requireMatch(readBack.summary.customer.id === parameters.filters.customerId &&
           readBack.recordCount === parameters.customerActivity?.totalOrders &&

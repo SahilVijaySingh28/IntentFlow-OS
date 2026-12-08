@@ -19,6 +19,13 @@ export const REPORT_TYPES = Object.freeze([
   'low_stock',
   'product_comparison',
   'customer_activity',
+  'order_failure_analysis',
+  'inventory_failure_impact',
+  'customer_failure_analysis',
+  'product_performance',
+  'customer_segments',
+  'business_period_comparison',
+  'cross_module_investigation',
   'workflow_efficiency',
 ])
 export const REPORT_STATUSES = Object.freeze(['pending', 'generating', 'completed', 'failed'])

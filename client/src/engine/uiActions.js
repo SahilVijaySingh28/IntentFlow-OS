@@ -1,4 +1,5 @@
 import { comparisonIds, isRecordId, queryKey, routeFiltersFromSearch, sections, validateFilters, validateCustomerPeriod } from './workspaceRoutes.js'
+import { isInvestigationReference } from './investigationRoutes.js'
 
 export class BrowserActionError extends Error {
   constructor(code, message) {
@@ -20,6 +21,7 @@ const routes = {
   Dashboard: ['/dashboard', 'dashboard:read'], Orders: ['/orders', 'orders:read'],
   Inventory: ['/inventory', 'inventory:read'], Reports: ['/reports', 'reports:read_own'],
   Customers: ['/customers', 'customers:read'],
+  Analytics: ['/analytics', 'analytics:read'],
   Workflows: ['/workflows', 'workflows:read_own'], Profile: ['/profile', 'dashboard:read'],
 }
 const filterRoutes = ['/dashboard', '/orders', '/inventory', '/customers']
@@ -71,6 +73,10 @@ const actions = {
   'ui.openReport': {
     kind: 'openReport', route: '/reports', permissions: ['reports:read_own'], validate: (p) => resource(p, 'reportId'),
   },
+  'ui.openInvestigation': {
+    kind: 'openInvestigation', route: '/analytics', permissions: ['analytics:read', 'orders:read'],
+    validate: (p) => exactKeys(p, ['reference']) && isInvestigationReference(p.reference),
+  },
   'ui.downloadReport': {
     kind: 'downloadReport', route: '/reports', permissions: ['reports:read_own', 'reports:download'], effect: true,
     validate: (p) => resource(p, 'reportId'),
@@ -90,7 +96,7 @@ export function resolveUiAction(command, permissions) {
     throw new BrowserActionError('UI_ACTION_INVALID_PARAMETERS', 'The browser action parameters are invalid.')
   }
   const route = action.route ?? p.route
-  const required = { '/dashboard': 'dashboard:read', '/orders': 'orders:read', '/inventory': 'inventory:read', '/customers': 'customers:read' }[route]
+  const required = { '/dashboard': 'dashboard:read', '/orders': 'orders:read', '/inventory': 'inventory:read', '/customers': 'customers:read', '/analytics': 'orders:read' }[route]
   if (![...action.permissions, ...(required ? [required] : [])].every((permission) => permissions.includes(permission))) {
     throw new BrowserActionError('UI_PERMISSION_DENIED', 'The current session cannot open this workspace.')
   }
@@ -119,6 +125,7 @@ export function actionDestination(action, location) {
     }
     case 'openReport':
     case 'downloadReport': query = { reportId: p.reportId }; break
+    case 'openInvestigation': query = { result: p.reference }; break
     case 'highlightSection': query = { ...query, section: p.section }; break
     default: break
   }

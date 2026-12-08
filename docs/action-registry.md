@@ -1,6 +1,6 @@
 # Action registry
 
-Step 15 registers **42 actions**. Each of the 24 backend actions has a service handler and an output verifier. Each of the 18 frontend IDs dispatches through the trusted browser runner. Step 14 registered 29 actions, with 16 backend and 13 frontend IDs.
+Step 16 registers **51 actions**, including 31 backend actions and 20 frontend IDs. Each backend action has a service handler and output verifier. The trusted browser runner dispatches the frontend IDs. Step 15 registered 42 actions and Step 14 registered 29.
 
 The catalog records the execution target by section. Registration and strict schema declarations live in [all.actions.js](../server/src/actions/all.actions.js) and [customer.actions.js](../server/src/actions/customer.actions.js). Parameter names below map directly to those schemas. Resource IDs use MongoDB ObjectIds. Period filters use the approved calendar presets and validated date bounds. Runtime dependency references must come from a verified predecessor that declares the referenced field.
 
@@ -66,18 +66,19 @@ Frontend actions use bounded browser recovery where eligible. The browser export
 | `openCustomerOrders` | `ui.openCustomerOrders` |
 | `openCustomerActivity` | `ui.openCustomerActivity` |
 | `showCustomerComparison` | `ui.showCustomerComparison` |
-| `navigate` | `ui.navigateDashboard`, `ui.navigateOrders`, `ui.navigateInventory`, `ui.navigateCustomers`, `ui.navigateReports`, `ui.navigateWorkflows`, `ui.navigateProfile` |
+| `navigate` | `ui.navigateDashboard`, `ui.navigateOrders`, `ui.navigateInventory`, `ui.navigateCustomers`, `ui.navigateReports`, `ui.navigateWorkflows`, `ui.navigateProfile`, `ui.navigateAnalytics` |
 | `applyFilters` | `ui.applyFilters` |
 | `openOrderDetails` | `ui.openOrderDetails` |
 | `openProductDetails` | `ui.openProductDetails` |
 | `showComparison` | `ui.showComparison` |
 | `openReport` | `ui.openReport` |
+| `openInvestigation` | `ui.openInvestigation` |
 | `highlightSection` | `ui.highlightSection` |
 | `downloadReport` | `ui.downloadReport` |
 
 ## Structured goals
 
-The schema accepts **23** goal types. The 15 existing goals remain available.
+The schema accepts **30** goal types. The 23 Step 15 goals remain available.
 
 - `inspect_orders`
 - `inspect_order`
@@ -102,5 +103,30 @@ The schema accepts **23** goal types. The 15 existing goals remain available.
 - `create_customer`
 - `update_customer`
 - `update_customer_status`
+- `investigate_order_failures`
+- `analyze_inventory_impact`
+- `investigate_customer_failures`
+- `analyze_product_performance`
+- `inspect_customer_segments`
+- `compare_business_periods`
+- `cross_module_investigation`
+
+## Step 16 analytics actions
+
+The seven backend investigation actions take a strict type, bounded filters, and a detail limit of 1–20. Each provides `analytical_investigation` and can retry transient reads up to three attempts. These actions require no confirmation. Their verifier checks the query and period, bounded row sets, counts, and sanitized identity fields. Their verified result can satisfy a compatible `reports.generate` dependency.
+
+| Action | Operation | Source permissions | Cost |
+| --- | --- | --- | ---: |
+| `analytics.investigateFailures` | Aggregate failures and order attempts | Orders and analytics, plus data permissions for related filters | 4 |
+| `analytics.analyzeInventoryImpact` | Investigate insufficient-stock failures with current stock | Orders, inventory, analytics and relevant customer filter permissions | 4 |
+| `analytics.customerFailureAnalysis` | Investigate customer failures with associated products | Customer activity and inventory permissions | 4 |
+| `analytics.productPerformance` | Rank historical merchandise sales, units and order frequency | Orders, inventory and analytics | 4 |
+| `analytics.customerSegments` | Summarize overlapping segments | Customer activity and relevant product filter permissions | 4 |
+| `analytics.comparePeriods` | Compare business periods and product performance | Orders, inventory and analytics | 4 |
+| `analytics.crossModuleInvestigation` | Combine recorded failures, customers and products | Customer activity and inventory permissions | 5 |
+| `ui.navigateAnalytics` | Navigate to a loaded Analytics workspace | Orders and analytics | 1 |
+| `ui.openInvestigation` | Open a verified source-step reference | Orders and analytics, plus the source result's current authorizations | 1 |
+
+The two browser actions provide `navigation_command` and `investigation_command`, respectively. `ui.openInvestigation` requires the verified analytical result and checks the loaded reference. The existing `ui.downloadReport` action supports both PDF and CSV under the existing one-claim protocol. [Cross-module action flow](cross-module-investigations.md)
 
 The three registered internal read actions (`inventory.lowStock`, `analytics.orderSummary`, and `analytics.inventorySummary`) dispatch to real services and have output verification. No current natural-language goal selects their distinct output facts. The public capability list should be read as an action inventory. Customer create, update and status goals use the local deterministic interpreter. Gemini can supply customer read goals, subject to the same strict goal validation and live authorization. Report generation requires an explicit request. [Customer intent execution](customer-intent-execution.md) · [Gap inventory](project-gap-analysis.md)

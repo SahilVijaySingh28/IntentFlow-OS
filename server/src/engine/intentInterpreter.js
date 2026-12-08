@@ -35,6 +35,7 @@ export async function interpretIntent(objective, context, authContext, config, r
   }
 
   const restricted = isRestrictedObjective(normalizedObjective)
+    || (local.status === 'unsupported' && /\b(?:if|unless)\s|\b(?:whenever|monitor|except|excluding|without|not)\b/i.test(normalizedObjective))
   const privateCustomerObjective = containsCustomerContact(normalizedObjective) || customerWriteObjective(normalizedObjective) ||
     (/\bcustomers?\b/i.test(normalizedObjective) && !/\b(?:this|selected|these|current) customers?\b/i.test(normalizedObjective))
   if (!restricted && !privateCustomerObjective && config.geminiEnabled && config.geminiApiKey) {

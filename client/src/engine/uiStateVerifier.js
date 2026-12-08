@@ -63,6 +63,10 @@ export function verifyWorkspace(action, destination, location, workspace, userId
     if (workspace.report.id !== p.reportId || !workspace.report.summary || workspace.report.status !== 'completed') mismatch()
     return { evidence: { ...base, resourceId: workspace.report.id }, report: workspace.report }
   }
+  if (kind === 'openInvestigation') {
+    if (!workspace.investigationReference || workspace.investigationReference !== p.reference) mismatch()
+    return { evidence: { ...base, investigationReference: workspace.investigationReference } }
+  }
   if (queryKey(workspace.filters ?? {}) !== queryKey(p.filters ?? {})) mismatch()
   if (kind === 'highlightSection' && workspace.section !== p.section) return null
   return { evidence: { ...base, filters: workspace.filters ?? {}, ...(kind === 'highlightSection' ? { section: p.section } : {}) } }

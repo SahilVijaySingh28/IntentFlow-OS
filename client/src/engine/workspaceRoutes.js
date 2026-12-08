@@ -11,6 +11,8 @@ const dateFilters = { range: choice(ranges), asOf: date, startDate: date, endDat
 const routeFilters = {
   '/dashboard': dateFilters,
   '/orders': {
+    logic: (value) => { try { const parsed = JSON.parse(value); return value.length <= 600 && parsed && typeof parsed === 'object' && Object.keys(parsed).every((key) => ['all','any','not'].includes(key)) } catch { return false } },
+    excludeStatus: choice(orderStatuses), excludeFailureCode: choice(['PAYMENT_TIMEOUT','PAYMENT_DECLINED','INSUFFICIENT_STOCK','INVALID_ADDRESS','SERVICE_UNAVAILABLE','UNKNOWN_ERROR']),
     ...dateFilters, status: choice(orderStatuses), paymentStatus: choice(['pending','paid','failed','refunded']),
     paymentMethod: choice(['upi','card','net_banking','cash_on_delivery','wallet']),
     failureCode: choice(['PAYMENT_TIMEOUT','PAYMENT_DECLINED','INSUFFICIENT_STOCK','INVALID_ADDRESS','SERVICE_UNAVAILABLE','UNKNOWN_ERROR']),
@@ -18,17 +20,21 @@ const routeFilters = {
     sortBy: choice(['orderDate','totalAmountPaise','orderNumber','status']), sortOrder: choice(['asc','desc']),
   },
   '/inventory': {
+    logic: (value) => { try { const parsed = JSON.parse(value); return value.length <= 600 && parsed && typeof parsed === 'object' && Object.keys(parsed).every((key) => ['all','any','not'].includes(key)) } catch { return false } },
+    excludeStatus: choice(['active','inactive','discontinued']),
     category: text, status: choice(['active','inactive','discontinued']), search: text, page,
     stockStatus: choice(['healthy','low_stock','out_of_stock','reorder_needed']),
     minPricePaise: whole, maxPricePaise: whole, sortBy: choice(['name','sku','pricePaise','stock','updatedAt']), sortOrder: choice(['asc','desc']),
   },
   '/customers': {
+    cityIn: (value) => value.length <= 120 && value.split(',').length >= 2 && value.split(',').length <= 5 && value.split(',').every((city) => /^[\p{L} .-]{1,40}$/u.test(city)),
     search: text, city: (value) => text(value) && value.length <= 80, state: (value) => text(value) && value.length <= 80,
     status: choice(['active', 'inactive']), customerSinceFrom: date, customerSinceTo: date, page,
     limit: (value) => page(value) && Number(value) <= 100,
     sortBy: choice(['name', 'customerCode', 'customerSince', 'createdAt']), sortOrder: choice(['asc', 'desc']),
   },
   '/reports': {},
+  '/analytics': {},
   '/workflows': {},
   '/profile': {},
 }
