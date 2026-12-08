@@ -27,4 +27,4 @@ services:
       - key: ALLOW_PRODUCTION_SEED
         value: 'false'
       - key: GEMINI_ENABLED
-        value: 'true'
+        value: 'false'

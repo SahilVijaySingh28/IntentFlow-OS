@@ -47,7 +47,7 @@ flowchart LR
   J -->|No| K["Show completion"]
 ```
 
-The planner searches a bounded set of registry actions that provide the required outcomes. It checks parameter contracts and dependencies, prefers authorized alternatives, and ranks candidates by declared estimated cost. Facts are keyed by the owner, outcome, parameters, and reference time. A write resets reusable planning facts. The verified PDF scenario contains one genuinely reused analysis. Search limits and heuristic costs bound the optimization.
+The planner searches a bounded, grounded set of eligible read actions with uniform-cost search. Its state retains scoped facts and satisfied goals; the optimization objective is minimum registered action cost within that search space. If a limit is reached, it falls back to a validated feasible plan without an optimality claim. Other workflows use the existing dependency planner. Facts distinguish owner, outcome, parameters, reference time, and provenance. Planned facts are not treated as verified results. Conditions and sensitive writes retain their permission, confirmation, and verification steps. [Planning guarantees](advanced-workflow-planning.md)
 
 ## Recovery
 
@@ -57,17 +57,19 @@ flowchart LR
   C -->|Transient read| R["Bounded retry with current permissions"]
   C -->|Missing input| Q["Persist clarification and await answer"]
   C -->|Stale approval| P["Refresh prerequisite, version the plan, and review"]
-  C -->|Possible write commit| U["Stop and inspect current record"]
+  C -->|Possible write commit| U{"Atomic receipt verifies commit?"}
+  U -->|Yes| V
+  U -->|No or stale| W["Preserve uncertain outcome"]
   C -->|Permanent or denied| S["Preserve completed steps and stop"]
   R --> V["Verify successful result"]
   Q --> V
   P --> V
   V --> H["Persist result and audit event"]
-  U --> H
+  W --> H
   S --> H
 ```
 
-A running workflow can record cancellation for its next safe boundary. A lease fences competing workers. An expired read can resume where eligible. An interrupted write may already have committed, so recovery records the attempt and waits for inspection. Workflow state and audit events are separate writes. [Execution contracts](execution-engine.md) · [Recovery details](workflow-recovery.md)
+A running workflow can record cancellation for its next safe boundary. An execution claim and record versions constrain competing runners. Independent, dependency-ready backend reads run in batches of at most three, with a process-wide cap of six. Stock, order, customer, and report effects store bounded operation receipts atomically with their business records. On an expired claim, a matching receipt and current state can recover a committed step without repeating the write; missing evidence preserves uncertainty. Workflow state and audit events are separate writes. Authenticated fetch-based progress streaming uses persisted state and falls back to polling. [Execution contracts](execution-engine.md) · [Durability](durable-execution.md) · [Progress](live-execution-progress.md)
 
 ## Hosting layout
 

@@ -1,6 +1,6 @@
 # Step 18 verification — in progress
 
-Local branch: `feature/extended-intentflow`. Checkpoint `038d9e9` preserves the completed Step 16 and partial Step 17 baseline. Current Step 18 changes remain uncommitted. The `main` submission checkpoint remains `889d71b`; nothing was pushed or deployed.
+Local branch: `feature/extended-intentflow`. Checkpoint `038d9e9` preserves the completed Step 16 and partial Step 17 baseline. The Step 18 work was subsequently preserved in local checkpoint `a5b3687` during Step 19 preparation. The `main` submission checkpoint remains `889d71b`; nothing was pushed or deployed.
 
 Implemented in this pass: bounded nested order/inventory filters; pending-workflow corrections; product-name clarification, report-number lookup and authorized report-title clarification; top and bottom ranked product comparison; bounded exact search for eligible multi-goal reads; atomic stock, order, customer and report record receipts; verified receipt-based expired-claim recovery for stock, order, customer and report effects; bounded batches of dependency-ready reads; authenticated fetch-based workflow progress streaming with polling fallback.
 

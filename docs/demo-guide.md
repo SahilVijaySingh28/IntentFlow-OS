@@ -2,7 +2,7 @@
 
 IntentFlow OS · Spectov Hackathon · SNH-WD-05 WebIntentOS
 
-Use the production URL supplied with the submission when available. For local review, start the configured server and client and open [localhost:5173](http://localhost:5173). Sign in with the privately supplied evaluation account. All business records in the demo are synthetic.
+Use the production URL supplied with the submission only after hosted smoke tests. For local review, start the configured server and client and open [localhost:5173](http://localhost:5173). Sign in with the privately supplied evaluation account. All business records in the demo are synthetic. The grouped examples in Ask IntentFlow fill the objective field; they do not execute until Run objective or Preview plan is selected.
 
 ## A five-minute run
 
@@ -27,7 +27,7 @@ Role access is intentional. Manager can demonstrate the report and sensitive app
 4. **Security and verification.** Show a stock preview, the current record version, and the separate authorized approval. Contrast role capabilities through the employee result.
 5. **Recovery.** Use the clarification demonstration. Point to the verified retry, stale renewal, and uncertain-write evidence from disposable tests.
 6. **Evidence.** The compound PDF scenario used three interactions instead of five and four internal actions instead of five. The benchmark samples and direct UI timings are available in the repository.
-7. **Limits.** Describe restricted action scope, optional provider quota, shared synthetic data, free hosting startup, and in-process recovery.
+7. **Limits.** Describe registered action scope, bounded read-only cost search, optional provider quota, shared synthetic data, free hosting startup, and in-process recovery. Explain that missing receipt evidence remains uncertain.
 8. **Close.** Open Action History and follow an event back to a workflow.
 
-[Architecture](architecture.md) · [Verification and screenshots](final-verification.md) · [Benchmark details](interaction-efficiency.md)
+[Architecture](architecture.md) · [Current release checks](step-19-verification.md) · [Earlier authenticated screenshots](final-verification.md) · [Benchmark details](interaction-efficiency.md)

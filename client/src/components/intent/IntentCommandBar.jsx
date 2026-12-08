@@ -4,6 +4,7 @@ import { usePermissions } from '../../hooks/usePermissions.js'
 import { useUiStore } from '../../stores/uiStore.js'
 import { useIntentStore } from '../../stores/intentStore.js'
 import { useProductSelectionStore } from '../../stores/productSelectionStore.js'
+import { useCustomerSelectionStore } from '../../stores/customerSelectionStore.js'
 import IntentResultPanel from './IntentResultPanel.jsx'
 import { Link, useLocation } from 'react-router-dom'
 import { useWorkflowStore } from '../../stores/workflowStore.js'
@@ -12,15 +13,19 @@ import { captureApplicationContext } from '../../stores/contextStore.js'
 import { useAuthStore } from '../../stores/authStore.js'
 
 const examples = [
-  { text: 'Show products requiring restocking, excluding discontinued products', permissions: ['inventory:read'] },
-  { text: 'Find the top three products by merchandise sales and compare them', permissions: ['analytics:read', 'orders:read', 'inventory:read', 'inventory:compare'] },
-  { text: 'If this product has fewer than 10 units, show its details', permissions: ['inventory:read'], product: true },
-  { text: 'If this product has fewer than 10 units, increase its stock by 50', permissions: ['inventory:read', 'inventory:update'], product: true },
-  { text: 'Show all failed orders', permissions: ['orders:read'] },
-  { text: 'Find products that require restocking', permissions: ['inventory:read'] },
-  { text: 'Compare these selected products', permissions: ['inventory:read', 'inventory:compare'], selection: true },
-  { text: 'Analyze failed orders and generate a PDF report', permissions: ['orders:read', 'reports:generate', 'reports:read_own', 'reports:download'] },
-  { text: 'Increase the stock of this product by 5 units', permissions: ['inventory:read', 'inventory:update'], product: true },
+  { category: 'Orders', text: 'Show all failed orders', permissions: ['orders:read'] },
+  { category: 'Orders', text: 'Show failed orders from last month', permissions: ['orders:read'] },
+  { category: 'Orders', text: 'Open this order', permissions: ['orders:read'], order: true },
+  { category: 'Inventory', text: 'Show products requiring restocking, excluding discontinued products', permissions: ['inventory:read'] },
+  { category: 'Inventory', text: 'Compare these selected products', permissions: ['inventory:read', 'inventory:compare'], selection: true },
+  { category: 'Customers', text: 'Show active customers', permissions: ['customers:read'] },
+  { category: 'Customers', text: "Show this customer's failed orders", permissions: ['customers:read', 'customers:orders:read', 'orders:read'], customer: true },
+  { category: 'Customers', text: 'Compare these selected customers', permissions: ['customers:read', 'customers:orders:read', 'orders:read', 'analytics:read', 'customers:activity:read', 'customers:compare'], customerSelection: true },
+  { category: 'Analytics', text: 'Find the top three products by merchandise sales and compare them', permissions: ['analytics:read', 'orders:read', 'inventory:read', 'inventory:compare'] },
+  { category: 'Reports', text: 'Analyze failed orders and generate a PDF report', permissions: ['orders:read', 'reports:generate', 'reports:read_own', 'reports:download'] },
+  { category: 'Conditional', text: 'If this product has fewer than 10 units, show its details', permissions: ['inventory:read'], product: true },
+  { category: 'Conditional', text: 'If this product has fewer than 10 units, increase its stock by 50', permissions: ['inventory:read', 'inventory:update'], product: true },
+  { category: 'Follow-up', text: 'Show the same results for last month instead', permissions: [], followup: true },
 ]
 
 export default function IntentCommandBar() {
@@ -31,6 +36,7 @@ export default function IntentCommandBar() {
   const objective = useIntentStore((state)=>state.objective)
   const setObjective = useIntentStore((state)=>state.setObjective)
   const selectedProductIdsSet = useProductSelectionStore((state)=>state.selectedIds)
+  const selectedCustomerIds = useCustomerSelectionStore((state)=>state.selectedIds)
   const workflow = useWorkflowStore((state)=>state.workflow)
   const workflowLoading = useWorkflowStore((state)=>state.loading)
   const workflowError = useWorkflowStore((state)=>state.error)
@@ -92,16 +98,25 @@ export default function IntentCommandBar() {
   }
 
   if(!open || !hasPermission('intents:execute')) return null
-  const visibleExamples = examples.filter(({ permissions, selection, product }) => permissions.every(hasPermission) &&
+  const search = new URLSearchParams(location.search)
+  const visibleExamples = examples.filter(({ permissions, selection, product, customer, customerSelection, order, followup }) => permissions.every(hasPermission) &&
     (!selection || location.pathname === '/inventory' && selectedProductIdsSet.size >= 2) &&
-    (!product || location.pathname === '/inventory' && new URLSearchParams(location.search).has('productId')))
+    (!product || location.pathname === '/inventory' && search.has('productId')) &&
+    (!customer || location.pathname === '/customers' && search.has('customerId')) &&
+    (!customerSelection || location.pathname === '/customers' && selectedCustomerIds.length >= 2) &&
+    (!order || location.pathname === '/orders' && search.has('orderId')) &&
+    (!followup || workflow?.plan?.some((step) => step.actionId === 'orders.list' && step.status === 'completed' && step.resultSummary?.verified)))
+  const categories = [...new Set(visibleExamples.map((item) => item.category))]
 
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-slate-950/70 px-4 pt-[12vh] backdrop-blur-sm" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)setOpen(false)}}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="intent-title" className="max-h-[82dvh] w-full max-w-xl overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card)] shadow-2xl">
-        <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3"><Sparkles className="h-5 w-5 text-indigo-500"/><div className="min-w-0 flex-1"><h2 id="intent-title" className="text-sm font-semibold">Intent command</h2><p className="text-xs text-[var(--text-muted)]">Describe the task you want to run</p></div><button type="button" onClick={()=>setOpen(false)} className="grid h-8 w-8 place-items-center rounded-md hover:bg-[var(--hover)]" aria-label="Close"><X className="h-4 w-4"/></button></div>
+        <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3"><Sparkles className="h-5 w-5 text-indigo-500"/><div className="min-w-0 flex-1"><h2 id="intent-title" className="text-sm font-semibold">Ask IntentFlow</h2><p className="text-xs text-[var(--text-muted)]">Describe what you want to achieve. IntentFlow plans, executes and verifies the required application actions.</p></div><button type="button" onClick={()=>setOpen(false)} className="grid h-8 w-8 place-items-center rounded-md hover:bg-[var(--hover)]" aria-label="Close"><X className="h-4 w-4"/></button></div>
         <form className="p-4" onSubmit={(event) => { event.preventDefault(); submitWorkflow() }}><label htmlFor="intent-input" className="sr-only">What would you like to accomplish?</label><div className="flex items-center gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-3"><Command className="h-4 w-4 text-[var(--text-muted)]"/><input ref={inputRef} id="intent-input" value={objective} onChange={(event)=>setObjective(event.target.value)} maxLength={1000} placeholder="What would you like to accomplish?" className="h-12 min-w-0 flex-1 bg-transparent text-sm outline-none" /></div>
-          <div className="mt-3 flex flex-wrap gap-2">{visibleExamples.map(({ text }) => <button type="button" key={text} onClick={() => setObjective(text)} className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-left text-xs text-[var(--text-muted)] hover:text-[var(--text)]">{text}</button>)}</div>
+          <div className="mt-3 space-y-2">{categories.map((category) => <div key={category}>
+            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{category}</p>
+            <div className="flex flex-wrap gap-2">{visibleExamples.filter((item) => item.category === category).map(({ text }) => <button type="button" key={text} onClick={() => setObjective(text)} className="rounded-md border border-[var(--border)] px-2.5 py-1.5 text-left text-xs text-[var(--text-muted)] hover:text-[var(--text)]">{text}</button>)}</div>
+          </div>)}</div>
           <p className="mt-3 text-xs leading-relaxed text-[var(--text-muted)]">Run objective starts permitted steps and pauses for approval when required. Preview plan lets you review the steps first.</p>
           {workflow && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs"><span>{ignorePrevious ? 'Previous workflow context cleared.' : 'Follow-ups can use the current workflow.'}</span>
             <button type="button" onClick={() => setIgnorePrevious((value) => !value)}>{ignorePrevious ? 'Use previous workflow' : 'Clear previous context'}</button>
