@@ -25,6 +25,9 @@ import Report from '../models/Report.js'
 import { buildRecoveryPlan } from '../engine/workflowRecovery.js'
 import { displayObjective, publicCustomerIntent, resolveNamedCustomers } from '../engine/customerIntent.js'
 import { getCustomerById, getCustomerByCode } from './customer.service.js'
+import { resolveNamedProducts } from '../engine/productIntent.js'
+import { resolveNumberedReports } from '../engine/reportIntent.js'
+import { applyWorkflowCorrection, parseWorkflowCorrection } from '../engine/workflowCorrections.js'
 
 export function workflowIdentifier(id) {
   if (!mongoose.Types.ObjectId.isValid(id)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid workflow identifier.')
@@ -101,35 +104,49 @@ export async function planWorkflowRequest(input, authContext, config, { auto = f
 
   const previous = await findExisting()
   if (previous) return previous
-  const correction = /^(?:actually,?\s*)?change (?:the )?quantity to (\d+)[.!]?$/i.exec(input.objective)
+  const correction = parseWorkflowCorrection(input.objective)
+  let completedCorrection = null
+  let correctionContext = context
   if (correction) {
     const target = context.previousWorkflowId && await Workflow.findOne({ _id: context.previousWorkflowId, userId: auth.userId,
-      updatedAt: { $gte: new Date(Date.now() - 60 * 60_000) }, status: { $in: ['pending', 'awaiting_confirmation'] }, cancellationRequestedAt: null })
-    if (!target || target.plan.some((step) => step.mutatesState && ['completed', 'running', 'uncertain'].includes(step.status)) || target.interpretedIntent.goals?.length !== 1 || target.interpretedIntent.goals[0].type !== 'update_stock') {
-      throw new AppError(409, 'CORRECTION_UNAVAILABLE', 'Choose an unexecuted stock-change workflow. Completed changes require a new objective and approval.')
+      updatedAt: { $gte: new Date(Date.now() - 60 * 60_000) }, status: { $in: ['pending', 'awaiting_confirmation', 'completed'] } })
+    if (!target || target.interpretedIntent.goals?.length !== 1) {
+      throw new AppError(409, 'CORRECTION_UNAVAILABLE', 'Choose an unexecuted single-objective workflow. Completed changes require a new objective and approval.')
     }
-    if ((target.revisions || []).length >= 6) throw new AppError(409, 'CORRECTION_LIMIT', 'Start a new objective after six revisions.')
     const goal = target.interpretedIntent.goals[0]
-    const intent = { ...semanticValidateIntent({ schemaVersion: 1, status: 'understood', goals: [{ ...goal, parameters: { ...goal.parameters, quantity: Number(correction[1]) } }] }, target.contextSnapshot, auth), source: 'correction' }
-    const revised = preparePlan(intent, target.contextSnapshot, auth, target.referenceTime, target.originalIntent)
-    if (!revised.permission.allowed) throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The corrected objective requires current inventory permissions.')
-    const revision = { from: target.planVersion, to: target.planVersion + 1, reason: 'quantity_corrected', previousQuantity: goal.parameters.quantity, quantity: Number(correction[1]), approvalInvalidated: Boolean(target.confirmation) }
-    const updated = await Workflow.findOneAndUpdate({ _id: target._id, userId: auth.userId, __v: target.__v, status: target.status, cancellationRequestedAt: null }, {
-      $set: { interpretedIntent: intent, plan: revised.plan, totalSteps: revised.plan.length, completedSteps: 0, failedSteps: 0, stepResults: {},
-        status: 'pending', executionMode: revised.policy.mode, currentStepId: revised.plan[0].stepId,
-        revisions: [...(target.revisions || []), revision], metrics: revised.metrics },
-      $unset: { confirmation: 1, startedAt: 1, completedAt: 1, error: 1, executionId: 1, leaseUntil: 1, continuationPending: 1 },
-      $inc: { __v: 1, planVersion: 1 },
-    }, { returnDocument: 'after', runValidators: true })
-    if (!updated) throw new AppError(409, 'WORKFLOW_STATE_CHANGED', 'The objective changed while applying the correction.')
-    await auditWorkflow(updated, auth, [{ eventType: 'workflow_replanned', status: 'completed', outputSummary: revision }])
-    return responseFor(updated, 'revised', revised.permission)
+    const revisedGoal = applyWorkflowCorrection(goal, correction)
+    if (!revisedGoal) throw new AppError(409, 'CORRECTION_UNAVAILABLE', 'This correction does not apply to the pending objective.')
+    if (target.status === 'completed') {
+      completedCorrection = { ...semanticValidateIntent({ schemaVersion: 1, status: 'understood', goals: [revisedGoal] }, target.contextSnapshot, auth), source: 'correction_new_objective' }
+      correctionContext = target.contextSnapshot
+    } else {
+      if (target.cancellationRequestedAt || target.plan.some((step) => step.mutatesState && ['completed', 'running', 'uncertain'].includes(step.status))) {
+        throw new AppError(409, 'CORRECTION_UNAVAILABLE', 'This operation already started. Create a new objective and review its approval.')
+      }
+      if ((target.revisions || []).length >= 6) throw new AppError(409, 'CORRECTION_LIMIT', 'Start a new objective after six revisions.')
+      const intent = { ...semanticValidateIntent({ schemaVersion: 1, status: 'understood', goals: [revisedGoal] }, target.contextSnapshot, auth), source: 'correction' }
+      const revised = preparePlan(intent, target.contextSnapshot, auth, target.referenceTime, target.originalIntent)
+      if (!revised.permission.allowed) throw new AppError(403, 'WORKFLOW_PERMISSION_DENIED', 'The corrected objective requires current inventory permissions.')
+      const revision = { from: target.planVersion, to: target.planVersion + 1, reason: 'objective_corrected',
+        field: correction.kind, previousValue: correction.kind === 'threshold' ? goal.condition?.value : goal.parameters[correction.kind],
+        value: correction.value, approvalInvalidated: Boolean(target.confirmation) }
+      const updated = await Workflow.findOneAndUpdate({ _id: target._id, userId: auth.userId, __v: target.__v, status: target.status, cancellationRequestedAt: null }, {
+        $set: { interpretedIntent: intent, plan: revised.plan, totalSteps: revised.plan.length, completedSteps: 0, failedSteps: 0, stepResults: {},
+          status: 'pending', executionMode: revised.policy.mode, currentStepId: revised.plan[0].stepId,
+          revisions: [...(target.revisions || []), revision], metrics: revised.metrics },
+        $unset: { confirmation: 1, startedAt: 1, completedAt: 1, error: 1, executionId: 1, leaseUntil: 1, continuationPending: 1 },
+        $inc: { __v: 1, planVersion: 1 },
+      }, { returnDocument: 'after', runValidators: true })
+      if (!updated) throw new AppError(409, 'WORKFLOW_STATE_CHANGED', 'The objective changed while applying the correction.')
+      await auditWorkflow(updated, auth, [{ eventType: 'workflow_replanned', status: 'completed', outputSummary: revision }])
+      return responseFor(updated, 'revised', revised.permission)
+    }
   }
   const interpretationStart = performance.now()
-  const reference = await resolveWorkflowReference(input.objective, context, auth)
+  const reference = completedCorrection ? null : await resolveWorkflowReference(input.objective, context, auth)
   if (reference?.scopeReference) referenceTime = reference.scopeReference
-  const interpreted = reference ? Object.fromEntries(Object.entries(reference).filter(([key]) => key !== 'scopeReference'))
-    : await interpretIntent(input.objective, context, auth, config, referenceTime)
+  const interpreted = completedCorrection || (reference ? Object.fromEntries(Object.entries(reference).filter(([key]) => key !== 'scopeReference'))
+    : await interpretIntent(input.objective, context, auth, config, referenceTime))
   const interpretationDurationMs = Math.max(1, Math.round(performance.now() - interpretationStart))
   const intentEvents = [
     { eventType: 'intent_received', status: 'started', inputSummary: { objectiveLength: input.objective.length } },
@@ -141,18 +158,19 @@ export async function planWorkflowRequest(input, authContext, config, { auto = f
     await Promise.all(intentEvents.map((event) => recordWorkflowAudit({ authContext: auth, actionId: 'workflow', ...event })))
     return { status: 'unsupported', executionMode: 'restricted', interpretation: interpreted, workflow: null, message: interpreted.message }
   }
-  const customerPermissions = interpreted.permissionIssues?.filter(({ goalType, missingPermissions }) =>
-    goalType.includes('customer') || missingPermissions.some((permission) => permission.startsWith('customers:')))
-  if (customerPermissions?.length) {
-    const decisions = customerPermissions.map(({ goalType, missingPermissions }) => ({ actionId: goalType, missingPermissions, allowed: false }))
+  const earlyPermissions = interpreted.permissionIssues?.filter(({ goalType, missingPermissions }) =>
+    goalType.includes('customer') || missingPermissions.some((permission) => permission.startsWith('customers:')) ||
+    (goalType === 'open_report' && interpreted.goals?.some((goal) => goal.type === 'open_report' && goal.parameters.reportNumber))) || []
+  if (earlyPermissions.length) {
+    const decisions = earlyPermissions.map(({ goalType, missingPermissions }) => ({ actionId: goalType, missingPermissions, allowed: false }))
     await Promise.all([...intentEvents, { eventType: 'permission_denied', status: 'denied', permissionDecision: { allowed: false, decisions } }]
       .map((entry) => recordWorkflowAudit({ authContext: auth, actionId: 'workflow', ...entry })))
     return { status: 'permission_denied', executionMode: 'restricted', interpretation: publicCustomerIntent(interpreted, auth), workflow: null,
-      message: 'The current account cannot perform that customer operation.', permissionIssues: customerPermissions, permissionDecision: { allowed: false, decisions } }
+      message: 'The current account cannot perform that operation.', permissionIssues: earlyPermissions, permissionDecision: { allowed: false, decisions } }
   }
 
   const planned = interpreted.status === 'understood'
-    ? preparePlan(interpreted, context, auth, referenceTime, input.objective) : null
+    ? preparePlan(interpreted, correctionContext, auth, referenceTime, input.objective) : null
   const permission = planned?.permission
   if (planned && (!permission.allowed || planned.policy.mode === 'restricted')) {
     const event = {
@@ -171,9 +189,9 @@ export async function planWorkflowRequest(input, authContext, config, { auto = f
   let workflow
   try {
     workflow = await Workflow.create({
-      userId: auth.userId, originalIntent: input.objective, interpretedIntent: interpreted, contextSnapshot: context,
+      userId: auth.userId, originalIntent: input.objective, interpretedIntent: interpreted, contextSnapshot: correctionContext,
       status: clarification ? 'awaiting_clarification' : 'pending',
-      previewRequested: !auto || preview,
+      previewRequested: Boolean(completedCorrection) || !auto || preview,
       executionMode: clarification ? 'clarification_required' : planned.policy.mode, clarification,
       plan: planned?.plan ?? [], totalSteps: planned?.plan.length ?? 0, currentStepId: planned?.plan[0]?.stepId,
       plannerVersion: PLANNER_VERSION, planVersion: 1, referenceTime, idempotencyKey,
@@ -210,7 +228,7 @@ export async function clarifyWorkflow(workflowId, input, authContext) {
     throw new AppError(409, 'CLARIFICATION_INVALID', 'That clarification is no longer active.')
   }
   if (new Date(active.expiresAt) <= new Date()) throw new AppError(409, 'CLARIFICATION_EXPIRED', 'That clarification has expired. Submit the objective again.')
-  const interpreted = await resolveNamedCustomers(applyClarification(workflow, input.answer, auth), auth)
+  const interpreted = await resolveNumberedReports(await resolveNamedProducts(await resolveNamedCustomers(applyClarification(workflow, input.answer, auth), auth), auth), auth)
   if (interpreted.status === 'needs_clarification' && active.kind === 'stock') {
     if ((active.round || 1) >= 6) throw new AppError(409, 'CLARIFICATION_LIMIT', 'Start a new objective after six clarification rounds.')
     if (interpreted.clarification.resolved?.sku) await getProductBySku(interpreted.clarification.resolved.sku, auth)
@@ -225,6 +243,7 @@ export async function clarifyWorkflow(workflowId, input, authContext) {
     return serializeWorkflow(updated, auth)
   }
   if (active.kind === 'customer' && !interpreted.permissionIssues?.length) await getCustomerByCode(input.answer.trim().toUpperCase(), auth, { publicOnly: true })
+  if (active.kind === 'product' && !interpreted.permissionIssues?.length) await getProductBySku(input.answer.trim().replace(/^SKU\s+/i, '').toUpperCase(), auth)
   const planned = preparePlan(interpreted, workflow.contextSnapshot, auth, workflow.referenceTime, workflow.originalIntent)
   if (!planned.permission.allowed || planned.policy.mode === 'restricted') {
     await auditWorkflow(workflow, auth, [{ eventType: 'permission_denied', status: 'denied', permissionDecision: planned.permission }])
@@ -269,7 +288,8 @@ export function serializeWorkflow(workflow, auth, summaryOnly = false) {
   const visible = current && permission
   const refreshConfirmation = needsFreshConfirmation(workflow)
   const clarification = workflow.clarification
-  const { answerHash: _answerHash, draftGoals: _draftGoals, customerGoalIndex: _index, ordered: _ordered, ...publicClarification } = clarification || {}
+  const { answerHash: _answerHash, draftGoals: _draftGoals, customerGoalIndex: _index, productGoalIndex: _productIndex,
+    reportGoalIndex: _reportIndex, ordered: _ordered, ...publicClarification } = clarification || {}
   const recoveryAvailable = refreshConfirmation || ['retry_read', 'retry_browser'].includes(workflow.error?.recovery)
   const confirmationCurrent = !workflow.confirmation || Date.parse(workflow.confirmation.expiresAt) > Date.now()
   const canExecute = visible && own && !workflow.cancellationRequestedAt && workflow.status === 'pending' && confirmationCurrent

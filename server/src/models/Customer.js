@@ -1,5 +1,8 @@
 import mongoose from 'mongoose'
 import { CUSTOMER_STATUSES } from '../constants/businessStatuses.js'
+import { isJsonCompatible } from '../utils/structuredData.js'
+
+const receiptValidator = { validator: (value) => isJsonCompatible(value, 2048), message: 'Customer workflow receipt exceeds the supported size' }
 
 const customerSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
@@ -21,9 +24,13 @@ const customerSchema = new mongoose.Schema({
   status: { type: String, enum: CUSTOMER_STATUSES, default: 'active' },
   customerSince: { type: Date, required: true },
   seedKey: { type: String, trim: true, maxlength: 120, index: true },
+  workflowCreation: { type: mongoose.Schema.Types.Mixed, validate: receiptValidator },
+  lastWorkflowReceipt: { type: mongoose.Schema.Types.Mixed, validate: receiptValidator },
 }, { timestamps: true, collection: 'customers' })
 
 customerSchema.index({ city: 1, state: 1 })
 customerSchema.index({ status: 1 })
+customerSchema.index({ 'workflowCreation.operationId': 1 }, { unique: true, partialFilterExpression: { 'workflowCreation.operationId': { $type: 'string' } } })
+customerSchema.index({ 'lastWorkflowReceipt.operationId': 1 }, { unique: true, partialFilterExpression: { 'lastWorkflowReceipt.operationId': { $type: 'string' } } })
 
 export default mongoose.models.Customer || mongoose.model('Customer', customerSchema)

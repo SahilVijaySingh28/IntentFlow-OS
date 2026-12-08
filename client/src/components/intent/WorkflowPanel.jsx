@@ -95,8 +95,8 @@ export default function WorkflowPanel({ workflow, busy, error, onConfirm, onExec
         <h4 className="text-sm font-medium">{clarification.question}</h4>
         <p className="text-xs text-[var(--text-muted)]">{clarification.answerHint}</p>
         {clarification.choices?.length > 0 && <ul className="space-y-1 text-xs">
-          {clarification.choices.map((choice) => <li key={choice.customerCode}><button type="button" className={neutralButton} onClick={() => setAnswer(choice.customerCode)}>
-            {choice.name} · {choice.customerCode} · {choice.city}, {choice.state}
+          {clarification.choices.map((choice) => <li key={choice.customerCode || choice.sku || choice.reportNumber}><button type="button" className={neutralButton} onClick={() => setAnswer(choice.customerCode || choice.sku || choice.reportNumber)}>
+            {choice.name || choice.title} · {choice.customerCode || choice.sku || choice.reportNumber} · {choice.customerCode ? `${choice.city}, ${choice.state}` : choice.sku ? `${choice.category} · ${choice.status}` : `${choice.reportType} · ${choice.format}`}
           </button></li>)}
         </ul>}
         {workflow.canClarify && clarification.kind !== 'unsupported' && <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); if (answer.trim()) onClarify(answer.trim()) }}>

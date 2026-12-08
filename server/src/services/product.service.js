@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { logicalMongoFilter } from '../engine/logicalFilters.js'
+import { stockOperationIdentity, stockRequestHash } from '../engine/operationIdentity.js'
 import Product from '../models/Product.js'
 import ActionLog from '../models/ActionLog.js'
 import AppError from '../utils/AppError.js'
@@ -137,6 +138,19 @@ export async function getProductBySku(sku, authContext) {
   return serializeProductDetail(product)
 }
 
+export async function findProductsByName(name, authContext) {
+  requireProductRead(authContext)
+  const normalized = String(name || '').trim().replace(/\s+/g, ' ')
+  if (!normalized || normalized.length > 160) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid product name.')
+  const exact = new RegExp(`^${escapeRegex(normalized)}$`, 'i')
+  let records = await Product.find({ name: exact }).select('name sku category status').sort({ sku: 1 }).limit(6).lean()
+  if (!records.length && normalized.length >= 3) {
+    records = await Product.find({ name: new RegExp(escapeRegex(normalized), 'i') })
+      .select('name sku category status').sort({ sku: 1 }).limit(6).lean()
+  }
+  return records.map((item) => ({ id: String(item._id), name: item.name, sku: item.sku, category: item.category, status: item.status }))
+}
+
 export async function getLowStockProducts(filters = {}, authContext) {
   requireProductRead(authContext)
   const filter = { status: 'active', $expr: { $lte: ['$stock', '$reorderLevel'] } }
@@ -204,6 +218,13 @@ export async function updateProductStock(productId, input, authContext) {
   if (!mongoose.Types.ObjectId.isValid(productId)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid product identifier.')
   const product = await Product.findById(productId)
   if (!product) throw new AppError(404, 'PRODUCT_NOT_FOUND', 'The requested product does not exist.')
+  const operationId = stockOperationIdentity(authContext, productId)
+  const requestHash = operationId ? stockRequestHash(input) : null
+  const storedReceipt = product.lastWorkflowStockReceipt
+  if (operationId && storedReceipt?.operationId === operationId) {
+    if (storedReceipt.requestHash !== requestHash) throw new AppError(409, 'OPERATION_IDENTITY_CONFLICT', 'The workflow operation parameters changed after execution.')
+    return storedReceipt.result
+  }
   if (product.status === 'discontinued') throw new AppError(400, 'PRODUCT_STOCK_UPDATE_NOT_ALLOWED', 'Discontinued products cannot receive stock updates.')
   if (product.__v !== input.expectedVersion) throw new AppError(409, 'PRODUCT_STATE_CONFLICT', 'The product changed before your request. Refresh and try again.')
 
@@ -215,12 +236,20 @@ export async function updateProductStock(productId, input, authContext) {
   if (!Number.isSafeInteger(resultingStock) || resultingStock < 0) throw new AppError(400, 'INVALID_STOCK_RESULT', 'The resulting stock quantity cannot be negative or unsafe.')
   if (resultingStock > 1000000) throw new AppError(400, 'INVALID_STOCK_RESULT', 'The resulting stock exceeds the supported business limit.')
 
+  const predictedProduct = { ...product.toObject(), stock: resultingStock, __v: input.expectedVersion + 1, updatedAt: new Date() }
+  const receipt = operationId ? { operationId, requestHash, committedAt: new Date(),
+    result: { previousStock, operation: input.operation, quantity: input.quantity,
+      updatedStock: resultingStock, updatedRecordVersion: input.expectedVersion + 1, product: serializeProduct(predictedProduct) } } : null
   const updated = await Product.findOneAndUpdate(
     { _id: product._id, __v: input.expectedVersion, status: { $ne: 'discontinued' } },
-    { $set: { stock: resultingStock }, $inc: { __v: 1 } },
+    { $set: { stock: resultingStock, ...(receipt ? { lastWorkflowStockReceipt: receipt } : {}) }, $inc: { __v: 1 } },
     { new: true, runValidators: true },
   )
-  if (!updated) throw new AppError(409, 'PRODUCT_STATE_CONFLICT', 'The product changed before your request. Refresh and try again.')
+  if (!updated) {
+    const committed = operationId && await Product.findOne({ _id: productId, 'lastWorkflowStockReceipt.operationId': operationId }).lean()
+    if (committed?.lastWorkflowStockReceipt?.requestHash === requestHash) return committed.lastWorkflowStockReceipt.result
+    throw new AppError(409, 'PRODUCT_STATE_CONFLICT', 'The product changed before your request. Refresh and try again.')
+  }
 
   await recordStockAudit(authContext, updated, input, previousStock, resultingStock, 'completed')
   return {

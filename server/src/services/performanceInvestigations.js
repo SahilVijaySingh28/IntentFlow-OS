@@ -33,7 +33,7 @@ export async function analyzeProductPerformance({ filters, limit }, scope) {
     } },
     { $facet: {
       summary: [{ $group: { _id: null, total: { $sum: 1 }, unitsSold: { $sum: '$unitsSold' }, merchandiseSalesPaise: { $sum: '$merchandiseSalesPaise' } } }],
-      rows: [{ $sort: { [filters.rankBy]: -1, sku: 1, _id: 1 } }, { $limit: limit }, { $unset: '_id' }],
+      rows: [{ $sort: { [filters.rankBy]: filters.rankDirection === 'asc' ? 1 : -1, sku: 1, _id: 1 } }, { $limit: limit }, { $unset: '_id' }],
     } },
   ])
   const { total = 0, unitsSold = 0, merchandiseSalesPaise = 0 } = result.summary?.[0] || {}

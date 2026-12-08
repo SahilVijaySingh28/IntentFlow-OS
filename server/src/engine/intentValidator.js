@@ -83,7 +83,7 @@ export function semanticValidateIntent(intent, context, authContext) {
       }
     }
     if (goal.type === 'update_stock') {
-      if (!parameters.productId && !parameters.sku) {
+      if (!parameters.productId && !parameters.sku && !parameters.productName) {
         return { schemaVersion:1, status:'needs_clarification', goals:[], clarification:{ question:'Which product would you like to update?', missingFields:['productReference'] }, requiresConfirmation:false, permissionIssues:[] }
       }
       if (!parameters.operation || !Number.isSafeInteger(parameters.quantity)) {

@@ -73,3 +73,6 @@ For each scenario, the recorded manual and intent report queries, metrics, and t
 The shared planner reused the separately requested investigation for report generation. The five scheduled actions were one analysis, presentation of the investigation, report generation, report presentation, and download. The recorded costs are planner estimates. [Step 16 verification](step-16-verification.md)
 
 A repeat after adjusting the PDF labels produced the same interaction and plan counts. The failure and inventory report measured 480 ms and 380 ms manually and 519 ms and 419 ms by intent. The period comparison measured 334 ms and 361 ms manually and 469 ms and 418 ms by intent.
+# Step 18 measurement note
+
+An isolated fixture observed two independent backend reads active concurrently; a separate process-cap fixture observed six. No sequential-versus-concurrent wall-clock benchmark has been recorded for a representative business workflow, so the earlier manual-versus-intent interaction and latency measurements remain the applicable comparison. No general speedup is claimed.

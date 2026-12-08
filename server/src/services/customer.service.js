@@ -10,6 +10,7 @@ import { customerId } from '../validators/customer.validators.js'
 import { listOrders } from './order.service.js'
 import { recordWorkflowAudit } from './audit.service.js'
 import { customerMetrics } from './customerMetrics.js'
+import { workflowOperationIdentity, operationRequestHash } from '../engine/operationIdentity.js'
 
 const publicFields = 'customerCode name city state country status customerSince createdAt updatedAt __v'
 const contactFields = 'email phone'
@@ -142,15 +143,33 @@ function handleWriteError(error) {
 
 export async function createCustomer(input, auth, code = generateCustomerCode()) {
   requireCustomerPermissions(auth, customerCreate)
+  const operationId = workflowOperationIdentity(auth, 'customers.create', code)
+  const requestHash = operationId && operationRequestHash({ input, code })
+  if (operationId) {
+    const existing = await Customer.findOne({ 'workflowCreation.operationId': operationId })
+    if (existing) return replayCreation(existing, requestHash, auth)
+  }
   let record
   try {
     record = await Customer.create({
       ...Object.fromEntries(profileFields.filter((key) => key in input).map((key) => [key, input[key]])),
       customerCode: code,
       customerSince: new Date(), status: 'active',
+      ...(operationId ? { workflowCreation: { operationId, requestHash, actionId: 'customers.create', committedAt: new Date() } } : {}),
     })
-  } catch (error) { handleWriteError(error) }
+  } catch (error) {
+    if (error?.code === 11000 && operationId) {
+      const existing = await Customer.findOne({ 'workflowCreation.operationId': operationId })
+      if (existing) return replayCreation(existing, requestHash, auth)
+    }
+    handleWriteError(error)
+  }
   await recordMutation(auth, 'customers.create', record, profileFields.filter((key) => key in input), undefined, true)
+  return dto(record, auth.source !== 'intent' && canReadCustomerContacts(auth))
+}
+
+function replayCreation(record, requestHash, auth) {
+  if (record.workflowCreation?.requestHash !== requestHash) throw new AppError(409, 'OPERATION_IDENTITY_CONFLICT', 'The workflow operation parameters changed after execution.')
   return dto(record, auth.source !== 'intent' && canReadCustomerContacts(auth))
 }
 
@@ -162,6 +181,12 @@ async function versionedCustomer(id, input) {
 }
 
 async function changeCustomer(id, input, auth, actionId, patchFor) {
+  const operationId = workflowOperationIdentity(auth, actionId, id)
+  const requestHash = operationId && operationRequestHash(input)
+  if (operationId) {
+    const existing = await Customer.findById(checkedId(id))
+    if (existing?.lastWorkflowReceipt?.operationId === operationId) return replayCustomerChange(existing, requestHash, auth)
+  }
   const record = await versionedCustomer(id, input)
   const previousStatus = record.status
   const patch = patchFor(record)
@@ -172,13 +197,28 @@ async function changeCustomer(id, input, auth, actionId, patchFor) {
     const version = input.expectedVersion === 0 ? { $in: [null, 0] } : input.expectedVersion
     updated = await Customer.findOneAndUpdate(
       { _id: record._id, __v: version },
-      { $set: { ...patch, __v: input.expectedVersion + 1 } },
+      { $set: { ...patch, __v: input.expectedVersion + 1,
+        ...(operationId ? { lastWorkflowReceipt: { operationId, requestHash, actionId,
+          recordVersion: input.expectedVersion + 1, committedAt: new Date() } } : {}) } },
       { returnDocument: 'after', runValidators: true },
     )
   } catch (error) { handleWriteError(error) }
-  if (!updated) throw conflict()
+  if (!updated) {
+    if (operationId) {
+      const committed = await Customer.findById(id)
+      if (committed?.lastWorkflowReceipt?.operationId === operationId) return replayCustomerChange(committed, requestHash, auth)
+    }
+    throw conflict()
+  }
   await recordMutation(auth, actionId, updated, Object.keys(patch), previousStatus, true)
   return dto(updated, auth.source !== 'intent' && canReadCustomerContacts(auth))
+}
+
+function replayCustomerChange(record, requestHash, auth) {
+  const receipt = record.lastWorkflowReceipt
+  if (receipt.requestHash !== requestHash) throw new AppError(409, 'OPERATION_IDENTITY_CONFLICT', 'The workflow operation parameters changed after execution.')
+  if (record.__v !== receipt.recordVersion) throw new AppError(409, 'OPERATION_OUTCOME_CHANGED', 'The committed customer changed after this workflow operation.')
+  return dto(record, auth.source !== 'intent' && canReadCustomerContacts(auth))
 }
 
 export function updateCustomer(id, input, auth) {

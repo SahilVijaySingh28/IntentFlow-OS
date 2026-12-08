@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { isSafePaise } from '../utils/money.js'
+import { isJsonCompatible } from '../utils/structuredData.js'
 import {
   ORDER_STATUSES,
   PAYMENT_STATUSES,
@@ -36,6 +37,8 @@ const orderSchema = new mongoose.Schema({
   cancelledAt: Date,
   cancellationReason: { type: String, trim: true, maxlength: 500 },
   seedKey: { type: String, trim: true, maxlength: 120, index: true },
+  lastWorkflowReceipt: { type: mongoose.Schema.Types.Mixed,
+    validate: { validator: (value) => isJsonCompatible(value, 8 * 1024), message: 'Operation receipt exceeds the supported size' } },
 }, { timestamps: true, collection: 'orders' })
 
 orderSchema.pre('validate', function validateOrderConsistency() {
@@ -103,5 +106,6 @@ orderSchema.index({ status: 1, orderDate: -1 })
 orderSchema.index({ paymentStatus: 1, orderDate: -1 })
 orderSchema.index({ customerId: 1, orderDate: -1 })
 orderSchema.index({ failureCode: 1, orderDate: -1 })
+orderSchema.index({ 'lastWorkflowReceipt.operationId': 1 }, { unique: true, partialFilterExpression: { 'lastWorkflowReceipt.operationId': { $type: 'string' } } })
 
 export default mongoose.models.Order || mongoose.model('Order', orderSchema)

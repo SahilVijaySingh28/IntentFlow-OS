@@ -8,6 +8,7 @@ import { useUiStore } from '../../stores/uiStore.js'
 import { useWorkflowCommands } from '../../hooks/useWorkflowCommands.js'
 import WorkflowStatus from '../intent/WorkflowStatus.jsx'
 import { useProductSelectionStore } from '../../stores/productSelectionStore.js'
+import { useWorkflowProgress } from '../../hooks/useWorkflowProgress.js'
 
 const titles = {
   '/dashboard': 'Dashboard', '/orders': 'Orders', '/inventory': 'Inventory', '/customers': 'Customers', '/analytics': 'Analytics', '/reports': 'Reports', '/workflows': 'Workflows', '/action-history': 'Action History', '/profile': 'Profile',
@@ -15,6 +16,7 @@ const titles = {
 
 export default function AppLayout() {
   useWorkflowCommands()
+  useWorkflowProgress()
   const location = useLocation()
   const mobileOpen = useUiStore((state)=>state.mobileSidebarOpen)
   const setMobile = useUiStore((state)=>state.setMobileSidebarOpen)

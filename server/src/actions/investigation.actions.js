@@ -17,9 +17,10 @@ const actionNames = [
 
 export function registerInvestigationActions({ backend, frontend, presentation }) {
   backend('analytics.selectProducts', 'Select ranked products', ['analytics:read', 'orders:read', 'inventory:read', 'inventory:compare'],
-    z.strictObject({ reference: snapshotReferenceSchema, count: z.number().int().min(2).max(5) }),
+    z.strictObject({ reference: snapshotReferenceSchema, count: z.number().int().min(2).max(5),
+      type: z.enum(['top_products', 'bottom_products']).default('top_products') }),
     z.strictObject({ productIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).min(2).max(5) }),
-    async (p, auth) => selectRankedProducts(await getInvestigationSnapshot(p.reference, auth), p.count), {
+    async (p, auth) => selectRankedProducts(await getInvestigationSnapshot(p.reference, auth), p.count, p.type), {
       fact: 'selected_product_ids', referenceFields: { productIds: ['507f1f77bcf86cd799439011', '507f1f77bcf86cd799439012'] },
     })
   for (const [index, [key, title]] of actionNames.entries()) {

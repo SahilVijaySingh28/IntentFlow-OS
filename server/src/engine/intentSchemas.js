@@ -31,13 +31,13 @@ export const goalSchemas = {
   update_order_status: z.object({ orderId: objectId.optional(), orderNumber: z.string().trim().min(3).max(40).optional(), reference: z.enum(['selected_order','this_order','current_order']).optional(), status: z.enum(['confirmed','processing','shipped','delivered','cancelled','failed']), requiresConfirmation: z.literal(true).default(true) }).strict(),
   cancel_order: z.object({ orderId: objectId.optional(), orderNumber: z.string().trim().min(3).max(40).optional(), reference: z.enum(['selected_order','this_order','current_order']).optional(), reason: z.string().trim().min(3).max(500).optional(), requiresConfirmation: z.literal(true).default(true) }).strict(),
   inspect_inventory: z.object({ stockStatus: z.enum(['healthy','low_stock','out_of_stock','reorder_needed']).optional(), category: z.string().trim().min(1).max(80).optional(), search: z.string().trim().min(1).max(120).optional(), outputPreference: z.enum(['workspace','table','summary']).optional() }).strict(),
-  inspect_product: z.object({ productId: objectId.optional(), sku: z.string().trim().min(1).max(80).optional(), reference: z.enum(['selected_product','this_product','current_product']).optional(), outputPreference: z.enum(['workspace','drawer','summary']).optional() }).strict(),
+  inspect_product: z.object({ productId: objectId.optional(), sku: z.string().trim().min(1).max(80).optional(), productName: z.string().trim().min(1).max(160).optional(), reference: z.enum(['selected_product','this_product','current_product']).optional(), outputPreference: z.enum(['workspace','drawer','summary']).optional() }).strict(),
   compare_products: z.object({ productIds: z.array(objectId).min(2).max(5).optional(), reference: z.enum(['selected_products','these_products']).optional(), outputPreference: z.enum(['workspace','panel','summary']).optional() }).strict(),
-  update_stock: z.object({ productId: objectId.optional(), sku: z.string().trim().min(1).max(80).optional(), reference: z.enum(['selected_product','this_product','current_product']).optional(), operation: z.enum(['increase','decrease','set']), quantity: z.number().int().min(0).max(1000000), requiresConfirmation: z.literal(true).default(true) }).strict(),
+  update_stock: z.object({ productId: objectId.optional(), sku: z.string().trim().min(1).max(80).optional(), productName: z.string().trim().min(1).max(160).optional(), reference: z.enum(['selected_product','this_product','current_product']).optional(), operation: z.enum(['increase','decrease','set']), quantity: z.number().int().min(0).max(1000000), requiresConfirmation: z.literal(true).default(true) }).strict(),
   analyze_sales: z.object({ ...period, outputPreference: z.enum(['workspace','summary','report']).optional() }).strict(),
   compare_sales: z.object({ currentRange: rangeSchema, previousRange: rangeSchema.optional(), outputPreference: z.enum(['workspace','summary','report']).optional() }).strict(),
   generate_report: z.object({ ...customerScope, reportType: z.enum(supportedReportTypes), format: z.enum(['pdf','csv']), ...period, productIds: z.array(objectId).min(2).max(5).optional(), category: z.string().trim().min(1).max(80).optional(), reference: z.enum(['selected_products','this_customer','selected_customer']).optional(), download: z.boolean().optional(), investigation: investigationSchema.optional(), snapshotRef: snapshotReferenceSchema.optional() }).strict(),
-  open_report: z.strictObject({ reportId: objectId.optional(), reference: z.enum(['active_report','recent_report']).optional() }).refine(({ reportId, reference }) => Boolean(reportId || reference)),
+  open_report: z.strictObject({ reportId: objectId.optional(), reportNumber: z.string().regex(/^IFR-[A-Z0-9]+-[A-F0-9]{6}$/).max(40).optional(), reportTitle: z.string().trim().min(2).max(120).optional(), reference: z.enum(['active_report','recent_report']).optional() }).refine(({ reportId, reportNumber, reportTitle, reference }) => Boolean(reportId || reportNumber || reportTitle || reference)),
   highlight_dashboard: z.strictObject({ section: z.enum(['sales','orders','failures','inventory','top-products','recent-orders']), filters: z.record(z.string(), z.string().max(120)).optional() }),
   navigate_workspace: z.object({ route: z.enum(['/dashboard','/orders','/inventory','/customers','/reports','/workflows','/profile','/analytics']), filters: z.record(z.string(), z.string().max(120)).optional() }).strict(),
 }
@@ -50,7 +50,7 @@ goalSchemas.inspect_orders = goalSchemas.inspect_orders.extend({ excludeStatus: 
 
 const goalSchema = z.object({
   goalId: z.string().regex(/^goal-[1-8]$/).optional(),
-  selection: z.strictObject({ fromGoal: z.string().regex(/^goal-[1-8]$/), type: z.literal('top_products'), count: z.number().int().min(2).max(5) }).optional(),
+  selection: z.strictObject({ fromGoal: z.string().regex(/^goal-[1-8]$/), type: z.enum(['top_products', 'bottom_products']), count: z.number().int().min(2).max(5) }).optional(),
   condition: productConditionSchema.optional(),
   type: z.enum(SUPPORTED_GOAL_TYPES),
   parameters: z.record(z.string(), z.unknown()),

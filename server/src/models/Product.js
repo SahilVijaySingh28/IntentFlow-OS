@@ -1,6 +1,7 @@
 import mongoose from 'mongoose'
 import { isSafePaise } from '../utils/money.js'
 import { PRODUCT_STATUSES } from '../constants/businessStatuses.js'
+import { isJsonCompatible } from '../utils/structuredData.js'
 
 const productSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true, maxlength: 160 },
@@ -19,6 +20,8 @@ const productSchema = new mongoose.Schema({
     code: { type: String, trim: true, maxlength: 40 },
   },
   seedKey: { type: String, trim: true, maxlength: 120, index: true },
+  lastWorkflowStockReceipt: { type: mongoose.Schema.Types.Mixed,
+    validate: { validator: (value) => isJsonCompatible(value, 8 * 1024), message: 'Stock receipt exceeds the supported size' } },
 }, { timestamps: true, collection: 'products', toJSON: { virtuals: true }, toObject: { virtuals: true } })
 
 productSchema.virtual('isLowStock').get(function isLowStock() { return this.stock <= this.reorderLevel })
@@ -30,5 +33,6 @@ productSchema.index({ category: 1 })
 productSchema.index({ status: 1 })
 productSchema.index({ category: 1, status: 1 })
 productSchema.index({ stock: 1 })
+productSchema.index({ 'lastWorkflowStockReceipt.operationId': 1 }, { unique: true, partialFilterExpression: { 'lastWorkflowStockReceipt.operationId': { $type: 'string' } } })
 
 export default mongoose.models.Product || mongoose.model('Product', productSchema)

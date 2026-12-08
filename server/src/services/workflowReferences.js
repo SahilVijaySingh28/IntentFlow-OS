@@ -1,4 +1,4 @@
-import { parseBusinessDate } from '../utils/dateRange.js'
+import { buildDateRange, businessDateLabel, parseBusinessDate } from '../utils/dateRange.js'
 import Workflow from '../models/Workflow.js'
 import { evaluateWorkflowPermissions } from '../engine/permissionEngine.js'
 import { getReportById } from './report.service.js'
@@ -14,8 +14,9 @@ const clarify = (question, field) => ({
 
 export async function resolveWorkflowReference(objective, context, auth) {
   const changePeriod = /^(?:show the same results for last month instead|make that last month|actually,? I meant last month)[.!]?$/i.test(objective)
+  const precedingPeriod = /^(?:show (?:the )?same results for (?:the )?preceding reporting period|use (?:the )?preceding reporting period)[.!]?$/i.test(objective)
   const exclude = /^(?:exclude|do not include) (payment timeouts|discontinued products|cancelled orders)[.!]?$/i.exec(objective)
-  if (changePeriod || exclude) {
+  if (changePeriod || precedingPeriod || exclude) {
     const previous = context.previousWorkflowId && await Workflow.findOne({ _id: context.previousWorkflowId, userId: auth.userId,
       updatedAt: { $gte: new Date(Date.now() - 60 * 60_000) } }).lean()
     if (!previous || !evaluateWorkflowPermissions(previous.plan, auth).allowed) return clarify('Open a recent authorized workflow before refining its results.', 'previousWorkflow')
@@ -29,10 +30,20 @@ export async function resolveWorkflowReference(objective, context, auth) {
       if (key === 'sortBy' || key === 'sortOrder') delete parameters[key]
       else if (parameters[key] !== undefined) return clarify('Specify the inventory scope explicitly before refining this result.', 'filters')
     }
-    if (changePeriod) {
+    if (changePeriod || precedingPeriod) {
       if (type !== 'inspect_orders') return clarify('Choose an order result with a reporting period.', 'dateRange')
+      let prior
+      if (precedingPeriod) {
+        try {
+          const { range } = buildDateRange(parameters, previous.referenceTime)
+          const start = new Date(range.start).getTime(), end = new Date(range.end).getTime()
+          if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 366 * 86400000) throw new Error('Invalid period')
+          prior = { range: 'custom', startDate: businessDateLabel(new Date(start - (end - start))),
+            endDate: businessDateLabel(new Date(start - 1)) }
+        } catch { return clarify('Specify a bounded reporting period before asking for its predecessor.', 'dateRange') }
+      }
       delete parameters.startDate; delete parameters.endDate; delete parameters.asOf
-      parameters.range = 'last_month'
+      Object.assign(parameters, precedingPeriod ? prior : { range: 'last_month' })
     } else {
       const choice = exclude[1].toLowerCase()
       if ((choice === 'discontinued products') !== (type === 'inspect_inventory')) return clarify('That exclusion does not match the previous result type.', 'filters')
@@ -41,7 +52,7 @@ export async function resolveWorkflowReference(objective, context, auth) {
       }[choice]
     }
     return { ...semanticValidateIntent({ schemaVersion: 1, status: 'understood', goals: [{ type, parameters }] }, context, auth),
-      source: 'workflow_reference', ...(!changePeriod ? { scopeReference: previous.referenceTime } : {}) }
+      source: 'workflow_reference', ...(!changePeriod && !precedingPeriod ? { scopeReference: previous.referenceTime } : {}) }
   }
   const restock = /^(?:show|identify|find)(?: me)? which of (?:these|those) products (?:currently )?require restocking[.!]?$/i.test(objective)
   const csv = /^export (?:this|the) investigation (?:as|to) csv[.!]?$/i.test(objective)

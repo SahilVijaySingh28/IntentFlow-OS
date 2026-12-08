@@ -4,6 +4,8 @@ import { validateContextSnapshot } from './contextResolver.js'
 import { semanticValidateIntent } from './intentValidator.js'
 import { isRestrictedObjective } from './objectivePolicy.js'
 import { containsCustomerContact, customerWriteObjective, resolveNamedCustomers } from './customerIntent.js'
+import { resolveNamedProducts } from './productIntent.js'
+import { resolveNumberedReports } from './reportIntent.js'
 
 function providerErrorCode(error) {
   if (error?.code === 'GEMINI_UNAVAILABLE') return 'GEMINI_UNAVAILABLE'
@@ -27,7 +29,7 @@ export async function interpretIntent(objective, context, authContext, config, r
 
   if (local.status === 'understood') {
     const durationMs = Number(process.hrtime.bigint() - started) / 1e6
-    const validated = await resolveNamedCustomers(semanticValidateIntent(local, snapshot, authContext), authContext)
+    const validated = await resolveNumberedReports(await resolveNamedProducts(await resolveNamedCustomers(semanticValidateIntent(local, snapshot, authContext), authContext), authContext), authContext)
     return { ...validated, source:'local', durationMs:Math.max(1, Math.round(durationMs)), warning:validated.permissionIssues.length ? 'Some goals require permissions you do not currently have.' : undefined }
   }
   if (local.status === 'needs_clarification' && !local.clarification.missingFields.includes('objective')) {
@@ -52,7 +54,7 @@ export async function interpretIntent(objective, context, authContext, config, r
           return next
         })
       }
-      const validated = await resolveNamedCustomers(semanticValidateIntent(gemini, snapshot, authContext), authContext)
+      const validated = await resolveNumberedReports(await resolveNamedProducts(await resolveNamedCustomers(semanticValidateIntent(gemini, snapshot, authContext), authContext), authContext), authContext)
       const durationMs = Number(process.hrtime.bigint() - started) / 1e6
       return { ...validated, source:'gemini', durationMs:Math.max(1, Math.round(durationMs)), warning:validated.permissionIssues.length ? 'Some goals require permissions you do not currently have.' : undefined }
     } catch (error) {

@@ -99,3 +99,8 @@ The status column describes the Step 15 worktree. Verification distinguishes aut
 # Step 17 update
 
 Advanced intent semantics now cover bounded exclusions, explicit ordering, ranked result selection, one-time product stock conditions, recent-result date refinements, pending stock corrections and multi-stage stock clarification. General Boolean query trees, arbitrary condition fields, else branches, continuous monitoring, broad conversational corrections and autonomous planning remain gaps. Step 18 planning algorithms and deployment remain pending.
+# Step 18 in-progress update (December 8, 2026)
+
+Step 16 and partial Step 17 work was preserved in local checkpoint `038d9e9` on `feature/extended-intentflow`. Current uncommitted Step 18 work adds bounded nested typed filters, exact cost search for eligible multi-goal read segments with an honest fallback, an atomic product-record receipt for workflow stock changes and receipt-based expired-claim recovery, and authenticated workflow progress streaming with polling fallback. See `advanced-workflow-planning.md`, `durable-execution.md`, and `live-execution-progress.md` for actual guarantees.
+
+Step 18 remains incomplete. The full result-selector set and authenticated browser demonstrations remain open. Completed single-goal corrections create a separate plan and preserve historical mutations. Authorized report titles now resolve or ask for a report number, atomic receipts cover stock, order, customer and report writes with bounded claim recovery, and later dependency-ready reads run in bounded batches. Do not describe current read-plan search as globally optimal for conditional or mutating workflows, or record receipts as universal exactly-once execution.

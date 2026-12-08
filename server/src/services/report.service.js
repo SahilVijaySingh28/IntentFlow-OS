@@ -13,6 +13,7 @@ import { hasAllPermissions } from '../constants/permissions.js'
 import { buildAdvancedReport } from './advancedReport.service.js'
 import { requireCustomerPermissions, customerActivityRead } from '../policies/customer.policy.js'
 import { getCustomerActivity } from './customer.service.js'
+import { workflowOperationIdentity, operationRequestHash } from '../engine/operationIdentity.js'
 
 function reportNumber() {
   return `IFR-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`
@@ -24,6 +25,12 @@ function snapshotSize(summary) {
 
 export async function generateReport(input, authContext, referenceTime = new Date(), verifiedFailure, verifiedCustomerActivity) {
   requireReportGenerate(authContext)
+  const operationId = workflowOperationIdentity(authContext, 'reports.generate', 'report')
+  const requestHash = operationId && operationRequestHash({ input, referenceTime: new Date(referenceTime).toISOString() })
+  if (operationId) {
+    const existing = await Report.findOne({ 'workflowReceipt.operationId': operationId })
+    if (existing) return replayReport(existing, requestHash, authContext)
+  }
   const generatedAt = new Date()
   const filters = input.filters || {}
   let summary
@@ -114,7 +121,8 @@ export async function generateReport(input, authContext, referenceTime = new Dat
     throw new AppError(400, 'REPORT_SNAPSHOT_TOO_LARGE', 'The report snapshot exceeds the safe storage limit.')
   }
 
-  const report = await Report.create({
+  let report
+  try { report = await Report.create({
     reportNumber: reportNumber(),
     userId: new mongoose.Types.ObjectId(authContext.userId),
     workflowId: authContext.workflowId && mongoose.Types.ObjectId.isValid(authContext.workflowId) ? authContext.workflowId : undefined,
@@ -130,7 +138,20 @@ export async function generateReport(input, authContext, referenceTime = new Dat
     recordCount,
     status: 'completed',
     generatedAt,
-  })
+    ...(operationId ? { workflowReceipt: { operationId, requestHash, actionId: 'reports.generate', committedAt: generatedAt } } : {}),
+  }) } catch (error) {
+    if (error?.code === 11000 && operationId) {
+      const existing = await Report.findOne({ 'workflowReceipt.operationId': operationId })
+      if (existing) return replayReport(existing, requestHash, authContext)
+    }
+    throw error
+  }
+  return serializeReport(report, authContext)
+}
+
+function replayReport(report, requestHash, authContext) {
+  if (report.workflowReceipt?.requestHash !== requestHash) throw new AppError(409, 'OPERATION_IDENTITY_CONFLICT', 'The workflow operation parameters changed after execution.')
+  requireReportAccess(authContext, report)
   return serializeReport(report, authContext)
 }
 
@@ -184,4 +205,31 @@ export async function getReportById(reportId, authContext, { ownerOnly = false }
   if (!report) throw new AppError(404, 'REPORT_NOT_FOUND', 'The requested report does not exist.')
   requireReportAccess(authContext, report)
   return serializeReport(report, authContext)
+}
+
+export async function getReportByNumber(number, authContext) {
+  const normalized = String(number || '').trim().toUpperCase()
+  if (!/^IFR-[A-Z0-9]+-[A-F0-9]{6}$/.test(normalized) || normalized.length > 40) {
+    throw new AppError(400, 'VALIDATION_ERROR', 'Invalid report number.')
+  }
+  const report = await Report.findOne({ reportNumber: normalized,
+    ...(!authContext.permissions?.includes('reports:read_all') ? { userId: authContext.userId } : {}) }).lean()
+  if (!report) throw new AppError(404, 'REPORT_NOT_FOUND', 'The requested report does not exist.')
+  requireReportAccess(authContext, report)
+  return serializeReport(report, authContext)
+}
+
+export async function findReportsByTitle(title, authContext) {
+  requireReportPermission(authContext, 'reports:read_own')
+  const value = String(title || '').trim()
+  if (value.length < 2 || value.length > 120) throw new AppError(400, 'VALIDATION_ERROR', 'Enter a report title of 2 to 120 characters.')
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const owner = authContext.permissions.includes('reports:read_all') ? {} : { userId: authContext.userId }
+  const exact = await Report.find({ ...owner, title: new RegExp('^' + escaped + '$', 'i') }).sort({ generatedAt: -1, reportNumber: 1 }).limit(6).lean()
+  const records = exact.length ? exact : await Report.find({ ...owner, title: new RegExp(escaped, 'i') })
+    .sort({ generatedAt: -1, reportNumber: 1 }).limit(6).lean()
+  return records.filter((report) => canRetrieveReport(authContext, report)).map((report) => ({
+    id: String(report._id), reportNumber: report.reportNumber, title: report.title,
+    reportType: report.reportType, format: report.format, generatedAt: report.generatedAt,
+  }))
 }

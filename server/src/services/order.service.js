@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { logicalMongoFilter } from '../engine/logicalFilters.js'
+import { operationRequestHash, workflowOperationIdentity } from '../engine/operationIdentity.js'
 import Order from '../models/Order.js'
 import Customer from '../models/Customer.js'
 import ActionLog from '../models/ActionLog.js'
@@ -150,6 +151,10 @@ export async function updateOrderStatus(orderId, input, authContext) {
   if (!mongoose.Types.ObjectId.isValid(orderId)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid order identifier.')
   const order = await Order.findById(orderId)
   if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'The requested order does not exist.')
+  const operationId = workflowOperationIdentity(authContext, 'orders.updateStatus', orderId)
+  const requestHash = operationId && operationRequestHash(input)
+  const replay = await replayOrderReceipt(order, operationId, requestHash, authContext)
+  if (replay) return replay
   if (order.__v !== input.expectedVersion) throw new AppError(409, 'ORDER_STATE_CONFLICT', 'The order changed before your request. Refresh and try again.')
   if (!canTransition(order.status, input.status)) throw new AppError(400, 'INVALID_ORDER_TRANSITION', `Status cannot change from ${order.status} to ${input.status}.`)
   if (input.status === 'delivered' && order.paymentStatus !== 'paid') throw new AppError(400, 'INVALID_ORDER_TRANSITION', 'Only paid orders may be marked delivered.')
@@ -157,13 +162,20 @@ export async function updateOrderStatus(orderId, input, authContext) {
   const previousStatus = order.status
   const patch = { status: input.status }
   if (input.status === 'delivered') patch.completedAt = new Date()
+  if (operationId) patch.lastWorkflowReceipt = { operationId, requestHash, actionId: 'orders.updateStatus',
+    recordVersion: input.expectedVersion + 1, status: input.status, committedAt: new Date() }
 
   const updated = await Order.findOneAndUpdate(
     { _id: order._id, __v: input.expectedVersion, status: previousStatus },
     { $set: patch, $inc: { __v: 1 } },
     { new: true, runValidators: true },
   ).populate({ path: 'customerId', select: 'name email phone city state' })
-  if (!updated) throw new AppError(409, 'ORDER_STATE_CONFLICT', 'The order changed before your request. Refresh and try again.')
+  if (!updated) {
+    const committed = operationId && await Order.findById(orderId)
+    const recovered = await replayOrderReceipt(committed, operationId, requestHash, authContext)
+    if (recovered) return recovered
+    throw new AppError(409, 'ORDER_STATE_CONFLICT', 'The order changed before your request. Refresh and try again.')
+  }
 
   await recordManualAudit(authContext, updated, 'order.status.update', 'action_completed', 'completed', previousStatus)
   return serializeOrder(updated, authContext)
@@ -174,6 +186,10 @@ export async function cancelOrder(orderId, input, authContext) {
   if (!mongoose.Types.ObjectId.isValid(orderId)) throw new AppError(400, 'VALIDATION_ERROR', 'Invalid order identifier.')
   const order = await Order.findById(orderId)
   if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'The requested order does not exist.')
+  const operationId = workflowOperationIdentity(authContext, 'orders.cancel', orderId)
+  const requestHash = operationId && operationRequestHash(input)
+  const replay = await replayOrderReceipt(order, operationId, requestHash, authContext)
+  if (replay) return replay
   if (order.__v !== input.expectedVersion) throw new AppError(409, 'ORDER_STATE_CONFLICT', 'The order changed before your request. Refresh and try again.')
   if (!['pending', 'confirmed', 'processing'].includes(order.status)) throw new AppError(400, 'ORDER_CANCELLATION_NOT_ALLOWED', 'Only pending or pre-shipment paid/unpaid eligible states may be cancelled.')
   if (order.paymentStatus === 'paid') throw new AppError(400, 'ORDER_CANCELLATION_NOT_ALLOWED', 'Paid orders cannot be cancelled because refunds are not implemented.')
@@ -181,11 +197,26 @@ export async function cancelOrder(orderId, input, authContext) {
   const previousStatus = order.status
   const updated = await Order.findOneAndUpdate(
     { _id: order._id, __v: input.expectedVersion, status: previousStatus },
-    { $set: { status: 'cancelled', cancelledAt: new Date(), cancellationReason: input.reason }, $inc: { __v: 1 } },
+    { $set: { status: 'cancelled', cancelledAt: new Date(), cancellationReason: input.reason,
+      ...(operationId ? { lastWorkflowReceipt: { operationId, requestHash, actionId: 'orders.cancel',
+        recordVersion: input.expectedVersion + 1, status: 'cancelled', committedAt: new Date() } } : {}) }, $inc: { __v: 1 } },
     { new: true, runValidators: true },
   ).populate({ path: 'customerId', select: 'name email phone city state' })
-  if (!updated) throw new AppError(409, 'ORDER_STATE_CONFLICT', 'The order changed before your request. Refresh and try again.')
+  if (!updated) {
+    const committed = operationId && await Order.findById(orderId)
+    const recovered = await replayOrderReceipt(committed, operationId, requestHash, authContext)
+    if (recovered) return recovered
+    throw new AppError(409, 'ORDER_STATE_CONFLICT', 'The order changed before your request. Refresh and try again.')
+  }
 
   await recordManualAudit(authContext, updated, 'order.cancel', 'action_completed', 'completed', previousStatus)
   return serializeOrder(updated, authContext)
+}
+
+async function replayOrderReceipt(order, operationId, requestHash, auth) {
+  if (!operationId || order?.lastWorkflowReceipt?.operationId !== operationId) return null
+  const receipt = order.lastWorkflowReceipt
+  if (receipt.requestHash !== requestHash) throw new AppError(409, 'OPERATION_IDENTITY_CONFLICT', 'The workflow operation parameters changed after execution.')
+  if (order.__v !== receipt.recordVersion || order.status !== receipt.status) throw new AppError(409, 'OPERATION_OUTCOME_CHANGED', 'The committed order changed after this workflow operation.')
+  return getOrderById(String(order._id), auth)
 }

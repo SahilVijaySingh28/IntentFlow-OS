@@ -25,6 +25,18 @@ describe('Step 11 workflow planning', () => {
     expect(validateWorkflowPlan(result.plan).orderedStepIds).toEqual(['step-1', 'step-2'])
   })
 
+  it('uses bounded exact search for independent read goals and reports its scope', () => {
+    const result = plan([
+      { type: 'inspect_orders', parameters: { status: 'failed', range: 'last_7_days' } },
+      { type: 'analyze_sales', parameters: { range: 'last_7_days' } },
+    ])
+    expect(result.metrics).toMatchObject({ optimalityEstablished: true, fallbackUsed: false,
+      searchTerminationReason: 'exhausted_cheaper_states' })
+    expect(result.metrics.expandedStates).toBeGreaterThan(0)
+    expect(result.plan.filter((step) => step.executionTarget === 'backend').map((step) => step.actionId)).toEqual(['orders.list', 'analytics.salesSummary'])
+    expect(validateWorkflowPlan(result.plan).valid).toBe(true)
+  })
+
   it('reuses exact-window analysis for the report and preserves a distinct order-list goal', () => {
     const result = plan([
       { type: 'inspect_orders', parameters: { status: 'pending', range: 'last_30_days' } },

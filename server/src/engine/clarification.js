@@ -13,8 +13,10 @@ export function clarificationRecord(question, original, version) {
   const missing = question?.missingFields ?? []
   let kind = 'unsupported'
   if (missing.includes('customerReference') && question.draftGoals?.length) kind = 'customer'
+  if (missing.includes('productReference') && question.draftGoals?.length) kind = 'product'
+  if (missing.includes('reportReference') && question.draftGoals?.length) kind = 'report_title'
   if (!compound.test(original)) {
-    if (/\bstock\b/i.test(original) && missing.some((field) => ['productReference', 'operation', 'quantity'].includes(field))) kind = 'stock'
+    if (kind !== 'product' && /\bstock\b/i.test(original) && missing.some((field) => ['productReference', 'operation', 'quantity'].includes(field))) kind = 'stock'
     if (missing.includes('orderReference')) kind = 'order'
     if (missing.includes('reportType')) kind = 'report'
   }
@@ -22,8 +24,8 @@ export function clarificationRecord(question, original, version) {
     id: crypto.randomUUID(), kind, question: question?.question ?? 'What should this workflow do?',
     missingFields: missing, status: 'pending', planVersion: version,
     expiresAt: new Date(Date.now() + 20 * 60_000).toISOString(),
-    ...(kind === 'customer' ? { choices: question.choices || [], draftGoals: question.draftGoals, customerGoalIndex: question.customerGoalIndex, ordered: Boolean(question.ordered) } : {}),
-    answerHint: { stock: 'Enter a SKU, such as SKU IF-OFF-0004, and include any requested quantity.', order: 'Enter the order number, such as IFO-000001.', report: 'Choose sales, failed orders, inventory, or low stock.', customer: 'Enter the exact customer code shown in the workspace.', unsupported: 'This question requires a newly phrased objective.' }[kind],
+    ...(['customer', 'product', 'report_title'].includes(kind) ? { choices: question.choices || [], draftGoals: question.draftGoals, customerGoalIndex: question.customerGoalIndex, productGoalIndex: question.productGoalIndex, reportGoalIndex: question.reportGoalIndex, ordered: Boolean(question.ordered) } : {}),
+    answerHint: { stock: 'Enter a SKU, such as SKU IF-OFF-0004, and include any requested quantity.', order: 'Enter the order number, such as IFO-000001.', report: 'Choose sales, failed orders, inventory, or low stock.', report_title: 'Enter a report number from the offered choices.', customer: 'Enter the exact customer code shown in the workspace.', product: 'Enter an offered SKU or the exact SKU shown in Inventory.', unsupported: 'This question requires a newly phrased objective.' }[kind],
   }
 }
 
@@ -80,6 +82,27 @@ export function applyClarification(workflow, answer, auth) {
       const { reference: _reference, customerName: _name, customerId: _id, ...parameters } = goal.parameters
       return { ...goal, parameters: { ...parameters, customerCode: code.data } }
     })
+    parsed = { schemaVersion: 1, status: 'understood', ordered, goals }
+  } else if (kind === 'product') {
+    const sku = answer.trim().replace(/^SKU\s+/i, '').replace(/[.!]$/, '').toUpperCase()
+    const { draftGoals, productGoalIndex, choices, ordered } = workflow.clarification
+    if (!/^[A-Z0-9][A-Z0-9._/-]{0,79}$/.test(sku) || (choices.length && !choices.some((choice) => choice.sku === sku))) {
+      fail('Enter a SKU from the offered choices.')
+    }
+    const goals = draftGoals.map((goal, index) => {
+      if (index !== productGoalIndex) return goal
+      const { productName: _name, productId: _id, reference: _reference, ...parameters } = goal.parameters
+      return { ...goal, parameters: { ...parameters, sku } }
+    })
+    parsed = { schemaVersion: 1, status: 'understood', ordered, goals }
+  } else if (kind === 'report_title') {
+    const number = answer.trim().replace(/[.!]$/, '').toUpperCase()
+    const { draftGoals, reportGoalIndex, choices, ordered } = workflow.clarification
+    if (!/^IFR-[A-Z0-9]+-[A-F0-9]{6}$/.test(number) || (choices.length && !choices.some((choice) => choice.reportNumber === number))) {
+      fail('Enter a report number from the offered choices.')
+    }
+    const goals = draftGoals.map((goal, index) => index === reportGoalIndex
+      ? { ...goal, parameters: { reportNumber: number } } : goal)
     parsed = { schemaVersion: 1, status: 'understood', ordered, goals }
   } else if (kind === 'report') {
     const type = answer.trim().toLowerCase().replace(/\s+report[.!]?$/, '')

@@ -1,5 +1,5 @@
 import { getAction } from './actionRegistry.js'
-import { logicalFilterSchema } from './logicalFilters.js'
+import { logicalFilterMatches } from './logicalFilters.js'
 import { getInvestigationSnapshot } from '../services/investigation.service.js'
 import { selectRankedProducts } from './resultSelection.js'
 import { stableSerialize } from './factStore.js'
@@ -7,13 +7,6 @@ import { buildDateRange, businessDateLabel } from '../utils/dateRange.js'
 import { advancedReportTypes } from '../validators/investigation.validators.js'
 
 const same = (first, second) => stableSerialize(first) === stableSerialize(second)
-function logicMatches(module, raw, row) {
-  const logic = logicalFilterSchema(module).parse(raw)
-  const clause = ({ field, operator, value }) => ({ eq: () => row[field] === value, neq: () => row[field] !== value,
-    lt: () => row[field] < value, lte: () => row[field] <= value, gt: () => row[field] > value, gte: () => row[field] >= value })[operator]()
-  return (!logic.all || logic.all.every(clause)) && (!logic.any || logic.any.some(clause)) && (!logic.not || !clause(logic.not))
-}
-
 function requireMatch(condition) {
   if (!condition) throw new Error('The action output did not match the requested state.')
 }
@@ -141,7 +134,7 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
       if (parameters.status === 'failed') requireMatch(value.summary.matchingFailedOrders === value.pagination.totalRecords)
       const window = parameters.range ? buildDateRange(parameters, auth.workflowReferenceTime).range : null
       for (const row of value.orders) {
-        if (parameters.logic) requireMatch(logicMatches('orders', parameters.logic, row))
+        if (parameters.logic) requireMatch(logicalFilterMatches('orders', parameters.logic, row))
         requireMatch(!parameters.excludeStatus || row.status !== parameters.excludeStatus)
         requireMatch(!parameters.excludeFailureCode || row.failureCode !== parameters.excludeFailureCode)
         for (const filter of ['status', 'failureCode', 'paymentStatus', 'paymentMethod']) {
@@ -156,7 +149,7 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
     case 'inventory.list':
       verifyPage(value, value.products, parameters)
       for (const item of value.products) {
-        if (parameters.logic) requireMatch(logicMatches('inventory', parameters.logic, item))
+        if (parameters.logic) requireMatch(logicalFilterMatches('inventory', parameters.logic, item))
         requireMatch(!parameters.excludeStatus || item.status !== parameters.excludeStatus)
         if (parameters.category) requireMatch(item.category === parameters.category)
         if (parameters.status) requireMatch(item.status === parameters.status)
@@ -166,7 +159,7 @@ export async function verifyActionResult(actionId, parameters, output, auth, pre
       stored = { pagination: value.pagination, products: value.products.slice(0, 10).map(productSummary) }
       break
     case 'analytics.selectProducts':
-      requireMatch(same(value, selectRankedProducts(await getInvestigationSnapshot(parameters.reference, auth), parameters.count)))
+      requireMatch(same(value, selectRankedProducts(await getInvestigationSnapshot(parameters.reference, auth), parameters.count, parameters.type)))
       summary = value
       break
     case 'inventory.get':

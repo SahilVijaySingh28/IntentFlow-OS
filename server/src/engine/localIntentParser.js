@@ -66,6 +66,33 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   if (isRestrictedObjective(normalized)) {
     return interpretedIntentSchema.parse({ schemaVersion:1, status:'unsupported', goals:[], message:'This instruction is outside supported application capabilities.' })
   }
+  const namedProduct = text.match(/^(?:show|open|inspect|find) (?:the )?product (?:named|called) (.+?)[.!]?$/i)
+  if (namedProduct) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
+    { type: 'inspect_product', parameters: { productName: namedProduct[1].trim() } },
+  ] })
+  const namedStock = text.match(/^(increase|decrease|set) (?:the )?stock (?:of )?product (?:named|called) (.+?) (?:by|to) (\d+)(?: units?)?[.!]?$/i)
+  if (namedStock) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
+    { type: 'update_stock', parameters: { productName: namedStock[2].trim(), operation: namedStock[1].toLowerCase(), quantity: Number(namedStock[3]) } },
+  ] })
+  const numberedReport = text.match(/^(?:open|show) (?:the )?report (IFR-[A-Z0-9]+-[A-F0-9]{6})[.!]?$/i)
+  if (numberedReport) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
+    { type: 'open_report', parameters: { reportNumber: numberedReport[1].toUpperCase() } },
+  ] })
+  const titledReport = text.match(/^(?:open|show|find) (?:the )?report (?:titled|named|called) ["“]?(.+?)["”]?[.!]?$/i)
+  if (titledReport) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
+    { type: 'open_report', parameters: { reportTitle: titledReport[1].trim() } },
+  ] })
+  if (/^(?:show|find|list) products that are low stock or out of stock,? but exclude discontinued products[.!]?$/i.test(text)) {
+    return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [{ type: 'inspect_inventory', parameters: {
+      logic: { all: [
+        { any: [
+          { field: 'stockClassification', operator: 'eq', value: 'low_stock' },
+          { field: 'stockClassification', operator: 'eq', value: 'out_of_stock' },
+        ] },
+        { not: { field: 'status', operator: 'eq', value: 'discontinued' } },
+      ] },
+    } }] })
+  }
   const orderOr = text.match(/^(?:show|find|list) orders (?:that are |with status )?(pending|confirmed|processing|shipped|delivered|cancelled|failed) or (pending|confirmed|processing|shipped|delivered|cancelled|failed)[.!]?$/i)
   if (orderOr && orderOr[1].toLowerCase() !== orderOr[2].toLowerCase()) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
     { type: 'inspect_orders', parameters: { logic: { any: [orderOr[1], orderOr[2]].map((value) => ({ field: 'status', operator: 'eq', value: value.toLowerCase() })) } } },
@@ -148,14 +175,14 @@ export function parseLocalIntent(objective, context = {}, referenceTime = new Da
   if (cities) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [{ type: 'inspect_customers', parameters: {
     cityIn: cities[2].trim() + ',' + cities[3].trim(), ...(cities[1] ? { status: cities[1].trim().toLowerCase() } : {}),
   } }] })
-  const ranked = normalized.match(/^(?:find|show) the top (two|three|four|five|[2-5]) products by merchandise sales(?: (?:from|for) (.+?))? and compare them[.!]?$/)
+  const ranked = normalized.match(/^(?:find|show) the (top|bottom) (two|three|four|five|[2-5]) products by merchandise sales(?: (?:from|for) (.+?))? and compare them[.!]?$/)
   if (ranked) {
-    const count = Number(ranked[1]) || ({ two: 2, three: 3, four: 4, five: 5 })[ranked[1]]
-    const filters = { range: 'all_time', ...extractRange(normalized, referenceTime), rankBy: 'merchandiseSalesPaise' }
-    if (ranked[2] && !extractRange(normalized, referenceTime).range) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'needs_clarification', goals: [], clarification: { question: 'Specify a supported reporting period for the ranking.', missingFields: ['dateRange'] } })
+    const count = Number(ranked[2]) || ({ two: 2, three: 3, four: 4, five: 5 })[ranked[2]]
+    const filters = { range: 'all_time', ...extractRange(normalized, referenceTime), rankBy: 'merchandiseSalesPaise', rankDirection: ranked[1] === 'bottom' ? 'asc' : 'desc' }
+    if (ranked[3] && !extractRange(normalized, referenceTime).range) return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'needs_clarification', goals: [], clarification: { question: 'Specify a supported reporting period for the ranking.', missingFields: ['dateRange'] } })
     return interpretedIntentSchema.parse({ schemaVersion: 1, status: 'understood', goals: [
       { goalId: 'goal-1', type: 'analyze_product_performance', parameters: { query: { investigationType: 'product_performance', filters, limit: count + 1 } } },
-      { goalId: 'goal-2', type: 'compare_products', parameters: {}, selection: { fromGoal: 'goal-1', type: 'top_products', count } },
+      { goalId: 'goal-2', type: 'compare_products', parameters: {}, selection: { fromGoal: 'goal-1', type: ranked[1] === 'bottom' ? 'bottom_products' : 'top_products', count } },
     ] })
   }
   const reportClause = reportRequestClause(normalized)
