@@ -3,9 +3,10 @@ import { AUDIT_STATUSES, WORKFLOW_STATUSES } from '../constants/workflowStatuses
 
 const permissions = new Set(Object.values(PERMISSIONS))
 const publicKeys = new Set(`
+  targetUserId role accountStatus
   objectiveLength goalCount allowed decisions missingPermissions actionId removedRedundantActions reusedFacts stepId source
   totalMatchingOrders totalMatchingProducts totalOrders totalFailed totalRevenuePaise recordCount reportNumber
-  previousStock updatedStock stock productCount highestStock completedSteps failedSteps executedActionCount
+  previousStock updatedStock stock orderId productId productCount highestStock completedSteps failedSteps executedActionCount
   initialCandidateStepCount optimizedPlanStepCount initialEstimatedCost optimizedEstimatedCost planningDurationMs
   interpretationDurationMs browserDurationMs executionDurationMs totalDurationMs retryCount replanCount resumeCount
   planVersion preservedCompleted from to invalidatedStepId newStepId estimatedCost waitMs risk
@@ -34,8 +35,13 @@ export function auditSummary(value, key, depth = 0) {
       newStepId: /^step-[1-9]\d?$/,
       reportNumber: /^IFR-[A-Z0-9-]{3,35}$/,
       customerId: /^[a-f0-9]{24}$/,
+      targetUserId: /^[a-f0-9]{24}$/,
+      role: /^(admin|manager|employee)$/,
+      accountStatus: /^(active|inactive|invited|expired|revoked)$/,
+      productId: /^[a-f0-9]{24}$/,
+      orderId: /^[a-f0-9]{24}$/,
       customerCode: /^IFC-[A-Z\d-]{3,36}$/,
-      changedFields: /^(name|email|phone|city|state|country|status)$/,
+      changedFields: /^(name|email|phone|city|state|country|status|sku|category|brand|description|pricePaise|costPricePaise|reorderLevel|stock)$/,
       code: /^[A-Z][A-Z0-9_]{1,80}$/,
     }[key]
     if (structured?.test(value) || (key === 'missingPermissions' ? permissions.has(value) : values.has(value))) return value

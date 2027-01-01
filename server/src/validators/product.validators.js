@@ -26,6 +26,27 @@ export const productListQuerySchema = z.object({
 
 export const productIdSchema = z.object({ id: objectIdSchema }).strict()
 
+const units = z.number().int().min(0).max(1000000)
+const amount = z.number().int().nonnegative()
+const catalogFields = z.strictObject({
+  name: z.string().trim().min(1).max(160),
+  category: z.string().trim().min(1).max(80),
+  brand: z.string().trim().max(80).optional(),
+  description: z.string().trim().min(1).max(1000),
+  pricePaise: amount,
+  costPricePaise: amount,
+  reorderLevel: units,
+})
+
+export const productCreateSchema = catalogFields.extend({
+  sku: z.string().trim().max(80).regex(/^[a-z0-9][a-z0-9._/-]*$/i).toUpperCase(),
+  stock: units,
+})
+
+export const productEditSchema = catalogFields.partial().extend({
+  expectedVersion: z.number().int().nonnegative(),
+}).refine((input) => Object.keys(input).some((key) => key !== 'expectedVersion'), 'Choose a field to change.')
+
 export const productCompareSchema = z.object({
   productIds: z.array(objectIdSchema).min(2).max(5),
 }).superRefine((value, context) => {

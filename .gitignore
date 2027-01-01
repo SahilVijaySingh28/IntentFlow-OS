@@ -5,6 +5,8 @@ node_modules/
 .env
 .env.*
 !.env.example
+gmail-client*.json
+client_secret*.json
 
 # Build outputs
 dist/

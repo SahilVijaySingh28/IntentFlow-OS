@@ -2,9 +2,9 @@ import { create } from 'zustand'
 
 function getInitialTheme() {
   try {
-    return localStorage.getItem('intentflow.theme') || 'dark'
+    return localStorage.getItem('intentflow.theme') || 'light'
   } catch {
-    return 'dark'
+    return 'light'
   }
 }
 

@@ -3,7 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "engines": { "node": "^22.17.1" },
+  "engines": {
+    "node": "^22.17.1"
+  },
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
@@ -13,6 +15,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.0",
     "@tailwindcss/vite": "^4.3.5",
     "axios": "^1.21.1",
     "jspdf": "^4.2.1",

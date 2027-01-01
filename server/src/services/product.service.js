@@ -3,6 +3,7 @@ import { logicalMongoFilter } from '../engine/logicalFilters.js'
 import { stockOperationIdentity, stockRequestHash } from '../engine/operationIdentity.js'
 import Product from '../models/Product.js'
 import ActionLog from '../models/ActionLog.js'
+import { recordWorkflowAudit } from './audit.service.js'
 import AppError from '../utils/AppError.js'
 import { hasPermission } from '../constants/permissions.js'
 import { requireProductPermission, requireProductRead, requireProductUpdate } from '../policies/product.policy.js'
@@ -38,6 +39,49 @@ export function serializeProduct(product) {
 
 export function serializeProductDetail(product) {
   return serializeProduct(product)
+}
+
+async function catalogResult(product, fields, authContext, actionId) {
+  const result = serializeProduct(product)
+  await recordWorkflowAudit({
+    authContext, actionId, source: 'manual', eventType: 'action_completed', status: 'completed', attempt: 1,
+    inputSummary: { productId: result.id, changedFields: Object.keys(fields) },
+    outputSummary: { recordVersion: result.expectedVersion, stock: result.stock },
+    verificationResult: { verified: Object.entries(fields).every(([field, value]) => product[field] === value) },
+  })
+  return result
+}
+
+export async function createProduct(input, authContext) {
+  requireProductRead(authContext)
+  requireProductPermission(authContext, 'inventory:manage_catalog')
+  try {
+    const product = await Product.create(input)
+    return catalogResult(product, input, authContext, 'product.create')
+  } catch (error) {
+    if (error.code === 11000 && error.keyPattern?.sku) {
+      throw new AppError(409, 'SKU_ALREADY_EXISTS', 'This SKU is already in use. Enter a different SKU.')
+    }
+    throw error
+  }
+}
+
+export async function editProduct(productId, input, authContext) {
+  requireProductRead(authContext)
+  requireProductPermission(authContext, 'inventory:manage_catalog')
+  const { expectedVersion, ...changes } = input
+  const product = await Product.findOneAndUpdate(
+    { _id: productId, __v: expectedVersion },
+    { $set: changes, $inc: { __v: 1 } },
+    { returnDocument: 'after', runValidators: true },
+  )
+  if (!product) {
+    if (!await Product.exists({ _id: productId })) {
+      throw new AppError(404, 'PRODUCT_NOT_FOUND', 'This product no longer exists.')
+    }
+    throw new AppError(409, 'PRODUCT_STATE_CONFLICT', 'This product changed while you were editing. Reload it before saving.')
+  }
+  return catalogResult(product, changes, authContext, 'product.update')
 }
 
 export async function getInventoryHealth(authContext, { includeAttention = false } = {}) {

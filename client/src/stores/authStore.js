@@ -131,6 +131,32 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
+  updateName: async (name, signal) => {
+    const sequence = loginSequence
+    const user = await authService.updateName(name, signal)
+    if (sequence !== loginSequence || signal?.aborted) return
+    set({ user, permissions: user.permissions || [] })
+  },
+
+  changePassword: async (passwords, signal) => {
+    const sequence = loginSequence
+    await authService.changePassword(passwords, signal)
+    if (sequence === loginSequence) get().logout()
+  },
+
+  signOut: async () => {
+    const sequence = loginSequence
+    let localOnly = false
+    try {
+      await authService.signOut()
+    } catch (error) {
+      localOnly = error?.response?.status !== 401
+    }
+    if (sequence !== loginSequence) return null
+    get().logout()
+    return { localOnly }
+  },
+
   logout: () => {
     loginSequence += 1
     clearAccountWorkspace()

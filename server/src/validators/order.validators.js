@@ -6,6 +6,22 @@ import { ORDER_STATUSES, PAYMENT_STATUSES, PAYMENT_METHODS, FAILURE_CODES } from
 
 const objectIdSchema = z.string().refine((value) => mongoose.Types.ObjectId.isValid(value), 'Invalid MongoDB identifier')
 
+const adjustment = z.number().int().nonnegative().default(0)
+export const orderCreateSchema = z.strictObject({
+  idempotencyKey: z.uuid().toLowerCase(),
+  customerId: objectIdSchema.toLowerCase(),
+  paymentMethod: z.enum(PAYMENT_METHODS),
+  taxPaise: adjustment,
+  shippingPaise: adjustment,
+  discountPaise: adjustment,
+  items: z.array(z.strictObject({
+    productId: objectIdSchema.toLowerCase(),
+    expectedVersion: z.number().int().nonnegative(),
+    quantity: z.number().int().min(1).max(1000000),
+  })).min(1).max(25).refine((items) => new Set(items.map((item) => item.productId)).size === items.length,
+    'Use one line per product.'),
+})
+
 export const orderListQuerySchema = z.object({
   logic: z.union([z.string().max(600).transform((value) => { try { return JSON.parse(value) } catch { return null } }), logicalFilterSchema('orders')]).pipe(logicalFilterSchema('orders')).optional(),
   excludeStatus: z.enum(ORDER_STATUSES).optional(),

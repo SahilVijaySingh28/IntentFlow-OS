@@ -1,3 +1,9 @@
+export function toPaise(value) {
+  const [whole, fraction = ''] = value.split('.')
+  const amount = Number(whole + fraction.padEnd(2, '0'))
+  return /^\d+(?:\.\d{1,2})?$/.test(value) && Number.isSafeInteger(amount) ? amount : null
+}
+
 export function formatPaise(paise, { compact = false } = {}) {
   const value = Number.isSafeInteger(paise) ? paise / 100 : 0
   return new Intl.NumberFormat('en-IN', {

@@ -13,7 +13,7 @@ export async function register(request, response, next) {
 
 export async function login(request, response, next) {
   try {
-    const result = await loginUser(request.body, config)
+    const result = await loginUser(request.body, config, request.get('user-agent'))
     response.set('Cache-Control', 'no-store')
     response.status(200).json({
       success: true,

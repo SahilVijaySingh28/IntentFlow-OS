@@ -35,6 +35,15 @@ export async function recordWorkflowAudit({ authContext, workflowId, executionId
 }
 
 const manualPermissions = {
+  'user.create': ['users:manage'],
+  'user.access.update': ['users:manage'],
+  'user.invite': ['users:manage'],
+  'user.invite.reissue': ['users:manage'],
+  'user.invite.revoke': ['users:manage'],
+  'user.invite.accept': ['users:manage'],
+  'order.create': ['orders:read', 'orders:create'],
+  'product.create': ['inventory:read', 'inventory:manage_catalog'],
+  'product.update': ['inventory:read', 'inventory:manage_catalog'],
   'product.stock.update': ['inventory:read', 'inventory:update'],
   'order.status.update': ['orders:read', 'orders:update'],
   'order.cancel': ['orders:read', 'orders:cancel'],

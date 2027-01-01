@@ -6,7 +6,7 @@ export function generateAccessToken(user, config) {
   if (!user?._id || !config?.jwtSecret) throw new Error('A valid user and JWT configuration are required')
 
   return jwt.sign(
-    { role: user.role },
+    { role: user.role, authVersion: user.authVersion ?? 0 },
     config.jwtSecret,
     {
       algorithm: 'HS256',
@@ -28,7 +28,8 @@ export function verifyAccessToken(token, config) {
     audience: config.jwtAudience,
   })
 
-  if (typeof payload.sub !== 'string' || !mongoose.Types.ObjectId.isValid(payload.sub)) {
+  if (typeof payload.sub !== 'string' || !mongoose.Types.ObjectId.isValid(payload.sub) ||
+      typeof payload.jti !== 'string' || !payload.jti || !Number.isFinite(payload.exp)) {
     throw new Error('Invalid access token subject')
   }
   return payload

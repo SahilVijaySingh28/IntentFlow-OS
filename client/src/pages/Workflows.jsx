@@ -4,6 +4,9 @@ import { RefreshCw } from 'lucide-react'
 import WorkflowDetails from '../components/intent/WorkflowDetails.jsx'
 import WorkflowPanel from '../components/intent/WorkflowPanel.jsx'
 import { useAuthStore } from '../stores/authStore.js'
+import { useIntentStore } from '../stores/intentStore.js'
+import { useUiStore } from '../stores/uiStore.js'
+import { usePermissions } from '../hooks/usePermissions.js'
 import { useWorkflowStore } from '../stores/workflowStore.js'
 import { useWorkspaceObservation } from '../hooks/useWorkspaceState.js'
 import { fetchWorkflows, fetchWorkflow, confirmWorkflow, executeWorkflow, cancelWorkflow, clarifyWorkflow, resumeWorkflow } from '../services/workflow.service.js'
@@ -19,6 +22,9 @@ export default function Workflows() {
 }
 
 function WorkflowHistory() {
+  const { hasPermission } = usePermissions()
+  const reuse = useIntentStore((state) => state.reuse)
+  const openPalette = useUiStore((state) => state.setIntentPaletteOpen)
   const [search, setSearch] = useSearchParams()
   const workflowId = search.get('workflow')
   const status = search.get('status') || ''
@@ -139,7 +145,15 @@ function WorkflowHistory() {
                 <td className="px-4 py-3">{workflow.completedSteps}/{workflow.totalSteps}</td>
                 <td className="px-4 py-3">{formatDateTime(workflow.createdAt)}</td>
                 <td className="px-4 py-3">{workflow.metrics?.executionDurationMs > 0 ? `${workflow.metrics.executionDurationMs} ms` : '—'}</td>
-                <td className="px-4 py-3"><button type="button" className={buttonClass} onClick={() => openWorkflow(workflow.id)}>View</button></td>
+                <td className="px-4 py-3">
+                  <div className="flex items-center justify-end gap-2">
+                    {hasPermission('intents:execute') && workflow.originalIntent && workflow.originalIntent !== 'Customer objective' && (
+                      <button type="button" className="rounded-lg px-3 py-2 font-semibold text-[var(--accent)] hover:bg-[var(--tint)]"
+                        onClick={() => { reuse(workflow.originalIntent); openPalette(true) }}>Reuse</button>
+                    )}
+                    <button type="button" className={buttonClass} onClick={() => openWorkflow(workflow.id)}>View</button>
+                  </div>
+                </td>
               </tr>)}
               {!data.workflows.length && <tr><td colSpan="6" className="px-4 py-10 text-center text-[var(--text-muted)]">No workflows match this filter.</td></tr>}
             </tbody>

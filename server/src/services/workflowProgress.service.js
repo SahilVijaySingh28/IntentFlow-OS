@@ -1,5 +1,7 @@
 import mongoose from 'mongoose'
 import Workflow from '../models/Workflow.js'
+import User from '../models/User.js'
+import { liveSession } from './session.service.js'
 import AppError from '../utils/AppError.js'
 
 const TERMINAL = new Set(['completed', 'failed', 'partially_completed', 'cancelled', 'uncertain'])
@@ -49,6 +51,8 @@ export async function streamWorkflowProgress(request, response, next) {
       if (closed || busy) return
       busy = true
       try {
+        const user = await User.findOne(liveSession(userId, request.auth.sessionId)).select('authVersion').lean()
+        if (!user || (user.authVersion ?? 0) !== request.auth.authVersion) return close()
         const workflow = await Workflow.findOne(owner).select('status completedSteps failedSteps currentStepId updatedAt __v').lean()
         if (!workflow) close()
         else send(workflow)
