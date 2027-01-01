@@ -42,7 +42,7 @@ export async function previewMutation(actionId, parameters, auth) {
   return {
     orderId: order.id, orderNumber: order.orderNumber, currentStatus: order.status, proposedStatus,
     paymentStatus: order.paymentStatus, recordVersion: order.expectedVersion,
-    ...(cancelling ? { reason: parameters.reason, consequences: 'Cancels the order. No refund is issued.' } : {}),
+    ...(cancelling ? { reason: parameters.reason, consequences: order.stockDeducted ? 'Cancels the order and restores stock. No refund is issued.' : 'Cancels the order. No refund is issued.' } : {}),
   }
 }
 

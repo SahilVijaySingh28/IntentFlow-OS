@@ -13,7 +13,8 @@ export default defineConfig(({ command, mode, isPreview }) => {
   }
 
   return {
-    devtools: { apply: 'serve' },
+    // Keep Ctrl+K available for Ask IntentFlow during local development.
+    devtools: process.env.INTENTFLOW_DEVTOOLS === 'true' ? { apply: 'serve' } : false,
     plugins: [react(), tailwindcss()],
     ...(isPreview ? { preview: { proxy: { '/api': 'http://127.0.0.1:5000' } } } : {}),
     test: {

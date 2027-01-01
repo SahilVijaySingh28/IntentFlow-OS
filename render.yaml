@@ -27,4 +27,14 @@ services:
       - key: ALLOW_PRODUCTION_SEED
         value: 'false'
       - key: GEMINI_ENABLED
-        value: 'false'
+        value: 'true'
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GMAIL_CLIENT_ID
+        sync: false
+      - key: GMAIL_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_REFRESH_TOKEN
+        sync: false
+      - key: GMAIL_SENDER
+        sync: false

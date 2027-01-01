@@ -9,6 +9,7 @@ import { buildDateRange } from '../utils/dateRange.js'
 import { hasPermission } from '../constants/permissions.js'
 import { canAccessSensitiveCustomer, requireOrderPermission } from '../policies/order.policy.js'
 import { canTransition, getAvailableTransitions } from '../utils/orderTransitions.js'
+import { restoreOrderStock, withOrderStockTransaction } from './orderStock.js'
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -24,6 +25,7 @@ function serializeOrder(order, authContext) {
     status: order.status,
     paymentStatus: order.paymentStatus,
     paymentMethod: order.paymentMethod,
+    stockDeducted: Boolean(order.stockDeducted),
     subtotalPaise: order.subtotalPaise,
     taxPaise: order.taxPaise,
     discountPaise: order.discountPaise,
@@ -45,7 +47,9 @@ function serializeOrder(order, authContext) {
       productId: String(item.productId), productName: item.productName, sku: item.sku,
       quantity: item.quantity, unitPricePaise: item.unitPricePaise, lineTotalPaise: item.lineTotalPaise,
     })),
-    availableTransitions: getAvailableTransitions(order.status).filter((status) => status !== 'cancelled' || hasPermission(authContext, 'orders:cancel')),
+    availableTransitions: getAvailableTransitions(order.status).filter((status) =>
+      (status !== 'cancelled' || hasPermission(authContext, 'orders:cancel')) &&
+      (status !== 'delivered' || order.paymentStatus === 'paid')),
   }
 }
 
@@ -195,13 +199,18 @@ export async function cancelOrder(orderId, input, authContext) {
   if (order.paymentStatus === 'paid') throw new AppError(400, 'ORDER_CANCELLATION_NOT_ALLOWED', 'Paid orders cannot be cancelled because refunds are not implemented.')
 
   const previousStatus = order.status
-  const updated = await Order.findOneAndUpdate(
-    { _id: order._id, __v: input.expectedVersion, status: previousStatus },
-    { $set: { status: 'cancelled', cancelledAt: new Date(), cancellationReason: input.reason,
-      ...(operationId ? { lastWorkflowReceipt: { operationId, requestHash, actionId: 'orders.cancel',
-        recordVersion: input.expectedVersion + 1, status: 'cancelled', committedAt: new Date() } } : {}) }, $inc: { __v: 1 } },
-    { new: true, runValidators: true },
-  ).populate({ path: 'customerId', select: 'name email phone city state' })
+  async function cancel(session) {
+    const result = await Order.findOneAndUpdate(
+      { _id: order._id, __v: input.expectedVersion, status: previousStatus },
+      { $set: { status: 'cancelled', cancelledAt: new Date(), cancellationReason: input.reason, stockDeducted: false,
+        ...(operationId ? { lastWorkflowReceipt: { operationId, requestHash, actionId: 'orders.cancel',
+          recordVersion: input.expectedVersion + 1, status: 'cancelled', committedAt: new Date() } } : {}) }, $inc: { __v: 1 } },
+      { returnDocument: 'after', runValidators: true, session },
+    ).populate({ path: 'customerId', select: 'name email phone city state' })
+    if (result && order.stockDeducted) await restoreOrderStock(order.items, session)
+    return result
+  }
+  const updated = order.stockDeducted ? await withOrderStockTransaction(cancel) : await cancel()
   if (!updated) {
     const committed = operationId && await Order.findById(orderId)
     const recovered = await replayOrderReceipt(committed, operationId, requestHash, authContext)

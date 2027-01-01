@@ -1,5 +1,15 @@
 import * as productService from '../services/product.service.js'
 
+export async function createProduct(request, response) {
+  const product = await productService.createProduct(request.body, request.auth)
+  response.status(201).json({ success: true, data: { product } })
+}
+
+export async function editProduct(request, response) {
+  const product = await productService.editProduct(request.validatedParams.id, request.body, request.auth)
+  response.json({ success: true, data: { product } })
+}
+
 export async function getProducts(request, response, next) {
   try {
     const data = await productService.listProducts(request.validatedQuery, request.auth)

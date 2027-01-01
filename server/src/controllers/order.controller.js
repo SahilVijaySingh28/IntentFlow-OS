@@ -1,4 +1,10 @@
 import { listOrders, getOrderById, updateOrderStatus, cancelOrder } from '../services/order.service.js'
+import { createOrder } from '../services/createOrder.service.js'
+
+export async function postOrder(request, response) {
+  const { order, created } = await createOrder(request.body, request.auth)
+  response.set('Cache-Control', 'no-store').status(created ? 201 : 200).json({ success: true, data: { order } })
+}
 
 export async function getOrders(request, response, next) {
   try {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const userMock = vi.hoisted(() => ({
   findOne: vi.fn(),
   findById: vi.fn(),
+  updateOne: vi.fn(),
   create: vi.fn(),
 }))
 
@@ -10,6 +11,7 @@ vi.mock('../models/User.js', () => ({
   default: {
     findOne: userMock.findOne,
     findById: userMock.findById,
+    updateOne: userMock.updateOne,
     create: userMock.create,
   },
 }))
@@ -65,17 +67,20 @@ describe('authentication service', () => {
       role: 'manager',
       isActive: true,
       passwordHash,
-      save: vi.fn(async function save() { return this }),
     }
     userMock.findOne.mockReturnValue({ select: vi.fn().mockResolvedValue(user) })
 
+    userMock.updateOne.mockResolvedValue({ matchedCount: 1 })
     const result = await loginUser({ email: 'manager@example.com', password: 'Strong-Passphrase-2026' }, config)
 
     expect(result.tokenType).toBe('Bearer')
     expect(result.accessToken).toBeTypeOf('string')
     expect(result.user.permissions).toContain('inventory:update')
     expect(result.user.passwordHash).toBeUndefined()
-    expect(user.save).toHaveBeenCalledTimes(1)
+    expect(userMock.updateOne).toHaveBeenCalledTimes(1)
+    const update = userMock.updateOne.mock.calls[0][1]
+    expect(update.$push.sessions.$each[0].sessionId).toBeTruthy()
+    expect(JSON.stringify(update)).not.toContain(result.accessToken)
   })
 
   it('retrieves a sanitized current user', async () => {

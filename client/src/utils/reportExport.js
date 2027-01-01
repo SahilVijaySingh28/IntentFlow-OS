@@ -48,7 +48,7 @@ export async function downloadReportPdf(report, signal) {
   document.setFontSize(9)
   document.text(`Report number: ${report.reportNumber}`, 40, 88)
   document.text(`Generated: ${new Date(report.generatedAt).toLocaleString('en-IN')}`, 40, 102)
-  document.text('Synthetic demonstration dataset', 40, 116)
+  document.text('Sample data · Synthetic records', 40, 116)
 
   const summary = report.summary || {}
   const rows = []

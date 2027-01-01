@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { api as http } from '../../services/api.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import IntentCommandBar from './IntentCommandBar.jsx'
 import { useAuthStore } from '../../stores/authStore.js'
@@ -32,6 +33,59 @@ beforeEach(() => {
 })
 
 describe('intent command palette', () => {
+  it('saves text only, reuses it without execution, and previews with fresh context', async () => {
+    const entry = { id: 'item', objective: 'Show failed orders' }
+    const requests = vi.spyOn(http, 'request').mockResolvedValue({ data: { data: { requests: [entry], limit: 25 } } })
+    try {
+      useWorkflowStore.setState({ workflow: {
+        ...planned, status: 'completed', plan: [{ ...planned.plan[0], status: 'completed', resultSummary: { verified: true } }],
+      } })
+      openPalette()
+      const input = screen.getByRole('textbox')
+      fireEvent.change(input, { target: { value: '  Show failed orders  ' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save request' }))
+      const list = await screen.findByRole('list', { name: 'Your saved requests' })
+      expect(requests).toHaveBeenCalledWith(expect.objectContaining({
+        method: 'post', url: '/saved-requests', data: { objective: entry.objective },
+      }))
+      fireEvent.click(within(list).getByRole('button', { name: entry.objective }))
+      expect(input).toHaveValue(entry.objective)
+      expect(api.startWorkflow).not.toHaveBeenCalled()
+      expect(api.confirmWorkflow).not.toHaveBeenCalled()
+      api.startWorkflow.mockResolvedValue({ workflow: planned })
+      fireEvent.click(screen.getByRole('button', { name: 'Preview plan' }))
+      await waitFor(() => expect(api.startWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+        objective: entry.objective, preview: true, context: expect.objectContaining({ previousWorkflowId: null }),
+      }), expect.any(AbortSignal)))
+    } finally {
+      requests.mockRestore()
+    }
+  })
+
+  it('asks before removing a saved request and keeps drafts editable if saving fails', async () => {
+    const entry = { id: 'item', objective: 'Show failed orders' }
+    const requests = vi.spyOn(http, 'request')
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ data: { data: { requests: [entry], limit: 25 } } })
+      .mockResolvedValueOnce({ data: { data: { requests: [], limit: 25 } } })
+    try {
+      openPalette()
+      const input = screen.getByRole('textbox')
+      fireEvent.change(input, { target: { value: entry.objective } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save request' }))
+      await screen.findByRole('alert')
+      expect(input).toHaveValue(entry.objective)
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh list' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Remove ' + entry.objective }))
+      expect(requests).toHaveBeenCalledTimes(2)
+      fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+      await screen.findByText(/keep it in your account/)
+      expect(requests).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'delete', url: '/saved-requests/item' }))
+    } finally {
+      requests.mockRestore()
+    }
+  })
+
   it('opens and closes with Escape', () => {
     useUiStore.getState().setIntentPaletteOpen(true)
     render(<MemoryRouter initialEntries={['/dashboard']}><IntentCommandBar /></MemoryRouter>)

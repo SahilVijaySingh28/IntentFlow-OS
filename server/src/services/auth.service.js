@@ -1,8 +1,8 @@
 import mongoose from 'mongoose'
 import User from '../models/User.js'
 import { getPermissionsForRole } from '../constants/permissions.js'
-import { hashPassword, verifyPassword, dummyPasswordHash } from '../utils/password.js'
-import { generateAccessToken } from '../utils/jwt.js'
+import { hashPassword, verifyPassword, dummyPasswordHash, validateLoginPassword, validateRegistrationPassword } from '../utils/password.js'
+import { createSession } from './session.service.js'
 import AppError from '../utils/AppError.js'
 
 export function serializeUser(user) {
@@ -26,6 +26,8 @@ export async function registerUser(input, config) {
     throw new AppError(409, 'EMAIL_ALREADY_EXISTS', 'An account with this email already exists.')
   }
 
+  const problem = validateRegistrationPassword(input.password)
+  if (problem) throw new AppError(400, 'INVALID_PASSWORD', problem)
   const passwordHash = await hashPassword(input.password, config.bcryptRounds)
   try {
     const user = await User.create({
@@ -44,9 +46,10 @@ export async function registerUser(input, config) {
   }
 }
 
-export async function loginUser(input, config) {
+export async function loginUser(input, config, userAgent) {
   const genericFailure = () => new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is invalid.')
-  let user = await User.findOne({ email: input.email }).select('+passwordHash')
+  if (validateLoginPassword(input.password)) throw genericFailure()
+  const user = await User.findOne({ email: input.email }).select('+passwordHash')
 
   if (!user) {
     const dummyHash = await dummyPasswordHash(config.bcryptRounds)
@@ -59,10 +62,7 @@ export async function loginUser(input, config) {
   const valid = await verifyPassword(input.password, user.passwordHash)
   if (!valid) throw genericFailure()
 
-  user.lastLoginAt = new Date()
-  await user.save()
-
-  const accessToken = generateAccessToken(user, config)
+  const { accessToken, signedInAt } = await createSession(user, config, userAgent)
   const permissions = getPermissionsForRole(user.role)
 
   return {
@@ -70,6 +70,8 @@ export async function loginUser(input, config) {
     tokenType: 'Bearer',
     user: {
       ...serializeUser(user),
+      lastLoginAt: signedInAt,
+      passwordChangedAt: user.passwordChangedAt ?? null,
       permissions,
     },
   }
@@ -85,6 +87,7 @@ export async function getCurrentUser(userId) {
 
   return {
     ...serializeUser(user),
+    passwordChangedAt: user.passwordChangedAt ?? null,
     permissions: getPermissionsForRole(user.role),
   }
 }

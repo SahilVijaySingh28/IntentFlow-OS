@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Workflow } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import Brand from '../common/Brand.jsx'
 import { NAVIGATION } from '../../constants/navigation.js'
 import { usePermissions } from '../../hooks/usePermissions.js'
 import { useUiStore } from '../../stores/uiStore.js'
@@ -17,10 +18,11 @@ export default function Sidebar({ mobile = false }) {
   }
 
   return (
-    <aside className={`${mobile ? 'w-72' : collapsed ? 'w-[76px]' : 'w-64'} flex h-full flex-col border-r border-[var(--border)] bg-[var(--sidebar)] transition-[width] duration-200`}>
-      <div className="flex h-16 items-center border-b border-[var(--border)] px-4">
-        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-indigo-600 text-white"><Workflow className="h-5 w-5" /></div>
-        {(!collapsed || mobile) && <div className="ml-3 min-w-0"><p className="truncate text-sm font-semibold">IntentFlow OS</p><p className="text-xs text-[var(--text-muted)]">Workspace</p></div>}
+    <aside
+      className={`${mobile ? 'w-72' : collapsed ? 'w-[76px]' : 'w-64'} flex h-full flex-col border-r border-[var(--border)] bg-[var(--sidebar)] transition-[width] duration-200`}
+    >
+      <div className="flex h-[72px] shrink-0 items-center overflow-hidden border-b border-[var(--border)] px-5">
+        <Brand collapsed={collapsed} />
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-5" aria-label="Primary navigation">
@@ -29,12 +31,29 @@ export default function Sidebar({ mobile = false }) {
           if (!visibleItems.length) return null
           return (
             <div key={group.label} className="mb-5">
-              {(!collapsed || mobile) && <p className="mb-2 px-2 text-[10px] font-semibold uppercase text-[var(--text-muted)]">{group.label}</p>}
+              {!collapsed && (
+                <p className="mb-2 px-2 text-[11px] font-semibold tracking-[.09em] uppercase text-[var(--text-muted)]">
+                  {group.label}
+                </p>
+              )}
               <div className="space-y-1">
                 {visibleItems.map(({ label, path, icon: Icon }) => (
-                  <NavLink key={path} to={path} title={collapsed ? label : undefined} onClick={() => mobile && setMobile(false)} className={({ isActive }) => isActive ? 'flex h-10 items-center rounded-md px-2.5 text-sm transition bg-indigo-600/15 text-indigo-500' : 'flex h-10 items-center rounded-md px-2.5 text-sm transition text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]'}>
+                  <NavLink
+                    key={path}
+                    to={path}
+                    aria-label={label}
+                    title={collapsed ? label : undefined}
+                    onClick={() => mobile && setMobile(false)}
+                    className={({ isActive }) =>
+                      `flex h-11 items-center rounded-xl px-3 text-sm transition-colors ${collapsed ? 'justify-center' : ''} ${
+                        isActive
+                          ? 'bg-[var(--tint)] font-bold text-[var(--accent)]'
+                          : 'font-medium text-[var(--text-muted)] hover:bg-[var(--hover)] hover:text-[var(--text)]'
+                      }`
+                    }
+                  >
                     <Icon className="h-[18px] w-[18px] shrink-0" />
-                    {(!collapsed || mobile) && <span className="ml-3">{label}</span>}
+                    {!collapsed && <span className="ml-3">{label}</span>}
                   </NavLink>
                 ))}
               </div>
@@ -43,7 +62,22 @@ export default function Sidebar({ mobile = false }) {
         })}
       </nav>
 
-      {!mobile && <button type="button" onClick={toggleSidebar} className="m-3 grid h-9 w-9 place-items-center self-end rounded-md border border-[var(--border)] text-[var(--text-muted)]" aria-label={collapsed?'Expand sidebar':'Collapse sidebar'}>{collapsed?<ChevronRight className="h-4 w-4"/>:<ChevronLeft className="h-4 w-4"/>}</button>}
+      {!mobile && (
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="flex h-14 shrink-0 items-center gap-3 border-t border-[var(--border)] px-7 text-sm text-[var(--text-muted)] hover:bg-[var(--hover)]"
+        >
+          {collapsed ? (
+            <PanelLeftOpen size={18} />
+          ) : (
+            <>
+              <PanelLeftClose size={18} /> Collapse sidebar
+            </>
+          )}
+        </button>
+      )}
     </aside>
   )
 }

@@ -106,7 +106,7 @@ function InvestigationChart({ data }) {
     <div className="h-64"><ResponsiveContainer width="100%" height="100%"><BarChart data={rows}>
       <CartesianGrid stroke="var(--border)" vertical={false} /><XAxis dataKey="name" tick={{ fontSize: 10 }} interval="preserveStartEnd" />
       <YAxis allowDecimals={ranking.endsWith('Paise')} tick={{ fontSize: 11 }} />
-      <Tooltip cursor={{ fill: 'var(--hover)' }} /><Bar name={chartLabel} dataKey="value" fill="#6366f1" radius={[4, 4, 0, 0]} />
+      <Tooltip cursor={{ fill: 'var(--hover)' }} /><Bar name={chartLabel} dataKey="value" fill="#0b957b" radius={[4, 4, 0, 0]} />
     </BarChart></ResponsiveContainer></div>
   </section>
 }

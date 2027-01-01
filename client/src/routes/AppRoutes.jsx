@@ -2,6 +2,8 @@ import { lazy } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import Login from '../pages/Login.jsx'
 import Register from '../pages/Register.jsx'
+import AcceptInvite from '../pages/AcceptInvite.jsx'
+import PasswordRecovery from '../pages/PasswordRecovery.jsx'
 import Forbidden from '../pages/Forbidden.jsx'
 import NotFound from '../pages/NotFound.jsx'
 import AppLayout from '../components/layout/AppLayout.jsx'
@@ -18,11 +20,15 @@ const Reports = lazy(() => import('../pages/Reports.jsx'))
 const ActionHistory = lazy(() => import('../pages/ActionHistory.jsx'))
 const Workflows = lazy(() => import('../pages/Workflows.jsx'))
 const Profile = lazy(() => import('../pages/Profile.jsx'))
+const Team = lazy(() => import('../pages/Team.jsx'))
 
 export default function AppRoutes() {
   return (
     <Routes>
+      <Route path="/accept-invite" element={<AcceptInvite />} />
+      <Route path="/reset-password" element={<PasswordRecovery reset />} />
       <Route element={<PublicRoute />}>
+        <Route path="/forgot-password" element={<PasswordRecovery />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
       </Route>
@@ -38,6 +44,7 @@ export default function AppRoutes() {
           <Route element={<PermissionRoute anyOf={['workflows:read_own','workflows:read_all']} />}><Route path="/workflows" element={<Workflows />} /></Route>
           <Route element={<PermissionRoute anyOf={['audit:read_own','audit:read_all']} />}><Route path="/action-history" element={<ActionHistory />} /></Route>
           <Route path="/profile" element={<Profile />} />
+          <Route element={<PermissionRoute allOf={['users:manage']} />}><Route path="/users" element={<Team />} /></Route>
           <Route path="/403" element={<Forbidden />} />
         </Route>
       </Route>

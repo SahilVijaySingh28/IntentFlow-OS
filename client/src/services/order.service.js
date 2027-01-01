@@ -1,5 +1,10 @@
 import { api } from './api.js'
 
+export async function createOrder(input, signal) {
+  const response = await api.post('/orders', input, { signal, timeout: 30000 })
+  return response.data.data.order
+}
+
 export async function fetchOrders(params, signal) {
   const cleanParams = Object.fromEntries(
     Object.entries(params || {}).filter(([, value]) => value !== '' && value !== null && value !== undefined),

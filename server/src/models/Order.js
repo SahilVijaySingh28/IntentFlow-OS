@@ -20,6 +20,9 @@ const orderItemSchema = new mongoose.Schema({
 
 const orderSchema = new mongoose.Schema({
   orderNumber: { type: String, required: true, unique: true, trim: true, uppercase: true, maxlength: 40 },
+  creationKey: { type: String, maxlength: 64 },
+  creationHash: { type: String, maxlength: 64 },
+  stockDeducted: { type: Boolean, default: false },
   customerId: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer', required: true, index: true },
   items: { type: [orderItemSchema], required: true, validate: { validator: (items) => items.length > 0 && items.length <= 25, message: 'An order must contain between 1 and 25 items' } },
   subtotalPaise: { type: Number, required: true, validate: isSafePaise },
@@ -63,13 +66,15 @@ orderSchema.pre('validate', function validateOrderConsistency() {
     this.invalidate('totalAmountPaise', 'Total must equal subtotal plus tax and shipping minus discount')
   }
 
+  // Orders entered in the workspace can progress while awaiting payment, including cash on delivery.
+  const beforeDelivery = this.stockDeducted ? ['pending', 'paid'] : ['paid']
   const validPaymentRelationships = {
     pending: ['pending'],
-    confirmed: ['paid'],
-    processing: ['paid'],
-    shipped: ['paid'],
+    confirmed: beforeDelivery,
+    processing: beforeDelivery,
+    shipped: beforeDelivery,
     delivered: ['paid'],
-    cancelled: ['paid', 'refunded'],
+    cancelled: ['pending', 'paid', 'refunded'],
     failed: ['pending', 'failed'],
   }
   if (!validPaymentRelationships[this.status]?.includes(this.paymentStatus)) {
@@ -102,6 +107,7 @@ orderSchema.pre('validate', function validateOrderConsistency() {
 })
 
 orderSchema.index({ orderDate: -1 })
+orderSchema.index({ creationKey: 1 }, { unique: true, partialFilterExpression: { creationKey: { $type: 'string' } } })
 orderSchema.index({ status: 1, orderDate: -1 })
 orderSchema.index({ paymentStatus: 1, orderDate: -1 })
 orderSchema.index({ customerId: 1, orderDate: -1 })

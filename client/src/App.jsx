@@ -11,13 +11,22 @@ function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+  }, [theme])
+
+  useEffect(() => {
     initializeAuth()
-  }, [initializeAuth, theme])
+  }, [initializeAuth])
 
   return (
     <BrowserRouter>
       <AppRoutes />
-      <Toaster position="top-right" toastOptions={{ duration: 3500 }} />
+      <Toaster
+        position="top-right"
+        toastOptions={{
+          duration: 3500,
+          style: { color: 'var(--text)', background: 'var(--card)', border: '1px solid var(--border)' },
+        }}
+      />
     </BrowserRouter>
   )
 }

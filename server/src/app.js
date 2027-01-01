@@ -6,6 +6,8 @@ import morgan from 'morgan'
 import { config } from './config/env.js'
 import { checkDatabaseConnection, getDatabaseStatus } from './config/database.js'
 import authRoutes from './routes/auth.routes.js'
+import userRoutes from './routes/user.routes.js'
+import { createAccountMailer } from './services/accountMail.service.js'
 import dashboardRoutes from './routes/dashboard.routes.js'
 import orderRoutes from './routes/order.routes.js'
 import productRoutes from './routes/product.routes.js'
@@ -15,12 +17,14 @@ import reportRoutes from './routes/report.routes.js'
 import intentRoutes from './routes/intent.routes.js'
 import auditRoutes from './routes/audit.routes.js'
 import workflowRoutes from './routes/workflow.routes.js'
+import savedRequestRoutes from './routes/savedRequest.routes.js'
 import { registerApplicationActions } from './actions/all.actions.js'
 import AppError from './utils/AppError.js'
 
 registerApplicationActions()
 
 const app = express()
+app.locals.accountMailer = createAccountMailer(config)
 app.locals.geminiConfig=config
 if (config.trustProxyHops) app.set('trust proxy', config.trustProxyHops)
 
@@ -40,10 +44,10 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }))
 if (config.nodeEnv !== 'test') {
   morgan.token('route-template', (request) => request.route ? `${request.baseUrl}${request.route.path}` : '-')
   const safeFormat = ':method :route-template :status :response-time ms'
-  const customerRequest = (request) => /^\/api\/customers(?:\/|\?|$)/i.test(request.originalUrl)
-  app.use(morgan(safeFormat, { skip: (request) => config.nodeEnv !== 'production' && !customerRequest(request) }))
+  const privateRequest = (request) => /^\/api\/(?:customers|users|auth)(?:\/|\?|$)/i.test(request.originalUrl)
+  app.use(morgan(safeFormat, { skip: (request) => config.nodeEnv !== 'production' && !privateRequest(request) }))
   if (config.nodeEnv !== 'production') {
-    app.use(morgan('dev', { skip: customerRequest }))
+    app.use(morgan('dev', { skip: privateRequest }))
   }
 }
 
@@ -73,6 +77,7 @@ app.get('/api/health', (_request, response) => {
 })
 
 app.use('/api/auth', authRoutes)
+app.use('/api/users', userRoutes)
 app.use('/api/dashboard', dashboardRoutes)
 app.use('/api/orders', orderRoutes)
 app.use('/api/products', productRoutes)
@@ -81,6 +86,7 @@ app.use('/api/analytics', analyticsRoutes)
 app.use('/api/reports', reportRoutes)
 app.use('/api/intents', intentRoutes)
 app.use('/api/workflows', workflowRoutes)
+app.use('/api/saved-requests', savedRequestRoutes)
 app.use('/api/audit', auditRoutes)
 
 app.get('/api/ready', async (_request, response) => {

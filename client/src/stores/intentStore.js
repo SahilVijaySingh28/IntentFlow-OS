@@ -4,6 +4,9 @@ import { getApiError } from '../services/api.js'
 
 export const useIntentStore = create((set, get) => ({
   objective: '',
+  reused: false,
+  reuse: (objective) => set({ objective, reused: true }),
+  finishReuse: () => set({ reused: false }),
   result: null,
   loading: false,
   error: null,
@@ -11,7 +14,7 @@ export const useIntentStore = create((set, get) => ({
   setObjective: (objective) => set({ objective }),
   clear: () => {
     get().controller?.abort()
-    set({ objective:'', result:null, loading:false, error:null, controller:null })
+    set({ objective:'', reused:false, result:null, loading:false, error:null, controller:null })
   },
   submit: async (context) => {
     const objective = get().objective.trim()

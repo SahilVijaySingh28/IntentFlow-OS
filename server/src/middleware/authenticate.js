@@ -4,6 +4,7 @@ import { getDatabaseStatus } from '../config/database.js'
 import User from '../models/User.js'
 import { getPermissionsForRole } from '../constants/permissions.js'
 import { verifyAccessToken } from '../utils/jwt.js'
+import { liveSession } from '../services/session.service.js'
 import AppError from '../utils/AppError.js'
 
 export async function authenticate(request, _response, next) {
@@ -30,12 +31,16 @@ export async function authenticate(request, _response, next) {
       throw new AppError(503, 'DATABASE_UNAVAILABLE', 'Database availability is required for authentication.')
     }
 
-    const user = await User.findById(payload.sub)
-    if (!user) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'Authentication is required.')
-    if (!user.isActive) throw new AppError(401, 'AUTHENTICATION_REQUIRED', 'This account is inactive.')
+    const user = await User.findOne(liveSession(payload.sub, payload.jti)).select('role authVersion')
+    if (!user) throw new AppError(401, 'SESSION_REVOKED', 'This session has ended. Sign in again.')
+    if ((payload.authVersion ?? 0) !== (user.authVersion ?? 0)) {
+      throw new AppError(401, 'SESSION_REVOKED', 'Account access changed. Please sign in again.')
+    }
 
     request.auth = {
       userId: String(user._id),
+      sessionId: payload.jti,
+      authVersion: user.authVersion ?? 0,
       role: user.role,
       permissions: getPermissionsForRole(user.role),
     }

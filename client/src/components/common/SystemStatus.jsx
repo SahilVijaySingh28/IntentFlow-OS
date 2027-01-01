@@ -1,28 +1,58 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, LoaderCircle, RefreshCw, WifiOff } from 'lucide-react'
+import { LoaderCircle, WifiOff } from 'lucide-react'
 import { api } from '../../services/api.js'
 
-export default function SystemStatus({ compact = false }) {
-  const [backend,setBackend]=useState('checking')
-  const [database,setDatabase]=useState('checking')
-  const [refresh,setRefresh]=useState(0)
+export default function SystemStatus() {
+  const [status, setStatus] = useState('checking')
+  const [refresh, setRefresh] = useState(0)
 
-  useEffect(()=>{
-    const controller=new AbortController()
-    async function check(){
-      setBackend('checking');setDatabase('checking')
-      try{
-        const health=await api.get('/health',{signal:controller.signal,timeout:5000})
-        if(controller.signal.aborted)return
-        if(health.data?.status!=='operational'){setBackend('unavailable');setDatabase('unknown');return}
-        setBackend('connected')
-        try{const ready=await api.get('/ready',{signal:controller.signal,timeout:5000,validateStatus:(status)=>status===200||status===503});if(!controller.signal.aborted)setDatabase(ready.data?.status==='ready'&&ready.data.database?.status==='connected'?'connected':'unavailable')}catch{if(!controller.signal.aborted)setDatabase('unavailable')}
-      }catch{if(!controller.signal.aborted){setBackend('unavailable');setDatabase('unknown')}}
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    async function check() {
+      try {
+        const health = await api.get('/health', { signal, timeout: 45000 })
+        if (signal.aborted) return
+        if (health.data?.status !== 'operational') {
+          setStatus('offline')
+          return
+        }
+        const ready = await api.get('/ready', { signal, timeout: 5000 })
+        const connected = ready.data?.status === 'ready' && ready.data.database?.status === 'connected'
+        if (!signal.aborted) setStatus(connected ? 'online' : 'offline')
+      } catch {
+        if (!signal.aborted) setStatus('offline')
+      }
     }
     check()
-    return()=>controller.abort()
-  },[refresh])
+    return () => controller.abort()
+  }, [refresh])
 
-  const icon=(status)=>status==='checking'?<LoaderCircle className="h-3.5 w-3.5 animate-spin"/>:status==='connected'?<CheckCircle2 className="h-3.5 w-3.5 text-emerald-500"/>:<WifiOff className="h-3.5 w-3.5 text-rose-500"/>
-  return <div className={compact?'flex items-center gap-2':'flex flex-wrap items-center gap-2'} aria-live="polite"><div className="flex items-center gap-1 text-xs text-[var(--text-muted)]">{icon(backend)}Backend {backend}</div><div className="flex items-center gap-1 text-xs text-[var(--text-muted)]">{icon(database)}Database {database}</div>{!compact&&<button type="button" onClick={()=>setRefresh((value)=>value+1)} className="grid h-7 w-7 place-items-center rounded-md border border-[var(--border)]" aria-label="Refresh system status"><RefreshCw className="h-3.5 w-3.5"/></button>}</div>
+  function retry() {
+    setStatus('checking')
+    setRefresh((value) => value + 1)
+  }
+
+  const checking = status === 'checking'
+  const online = status === 'online'
+
+  return (
+    <button
+      type="button"
+      onClick={retry}
+      className="inline-flex min-h-9 items-center gap-2 rounded-lg px-2 text-[13px] font-medium text-[var(--text-muted)] hover:bg-[var(--hover)]"
+      disabled={checking}
+      aria-live="polite"
+      title="Refresh connection status"
+    >
+      {checking ? (
+        <LoaderCircle size={14} className="animate-spin" />
+      ) : online ? (
+        <span className="size-2 rounded-full bg-emerald-500 ring-4 ring-emerald-500/10" />
+      ) : (
+        <WifiOff size={15} />
+      )}
+      {checking ? 'Connecting…' : online ? 'Systems online' : 'Offline · Retry'}
+    </button>
+  )
 }

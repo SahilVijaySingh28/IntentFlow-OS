@@ -1,10 +1,10 @@
-﻿# IntentFlow OS
+# IntentFlow OS
 
 **Think it. Say it. Execute it.**
 
 IntentFlow OS is a natural-language business workspace built for the **Spectov Hackathon 2026**, problem **SNH-WD-05: WebIntentOS**. A user can work manually in Orders, Inventory, Customers, Analytics, and Reports, or describe an objective in **Ask IntentFlow**. The app interprets supported language, plans registered actions, checks permissions, executes real application operations, verifies the result, and records what happened.
 
-> **Deployment status on December 8, 2026:** The release candidate was merged into GitHub `main` through pull request #1. The [public frontend](https://intent-flow-os.vercel.app/login) and [Render API](https://intentflow-os.onrender.com/api/health) are online. Public HTTP, database readiness, and exact-origin CORS checks pass. Authenticated browser workflows and official hackathon submission are **not yet verified**. Gemini is optional and disabled in the prepared Render configuration.
+> **Deployment:** The app is hosted at [intent-flow-os.vercel.app](https://intent-flow-os.vercel.app/login), with its API on Render. This release configures Gemini as enabled in `render.yaml`; the Render service must have `GEMINI_API_KEY` set for live Gemini interpretation. Password recovery and invitation email need the four Gmail variables listed below. Verify the deployed release and these service settings in the hosting dashboards after pushing.
 
 ## The problem and the solution
 
@@ -33,16 +33,82 @@ Earlier authenticated browser runs demonstrated these flows on prior builds. A f
 | Workspace | User-facing functionality |
 | --- | --- |
 | **Dashboard** | Database-backed operational summaries, trends, and navigation. |
-| **Orders** | Search, filter, sort, paginate, inspect details, analyze failures, and make authorized status changes. |
-| **Inventory** | Browse products, inspect stock, find restocking needs, compare selections, and confirm stock changes. |
+| **Orders** | Create and review orders, check stock, search and filter records, analyze failures, and make authorized status changes. |
+| **Inventory** | Create and edit products, inspect stock, find restocking needs, compare selections, and confirm stock changes. |
 | **Customers** | Browse and inspect profiles, related orders, purchasing activity, comparisons, and role-gated profile changes. |
 | **Business Analytics** | Investigate failed orders, related products, inventory impact, customer segments, and period performance. |
 | **Reports** | Generate authorized reports from live or verified results; view and export supported PDF/CSV artifacts. |
-| **Workflows** | View planned steps, confirmation requests, live progress, dependency graph, results, recovery state, and history. |
+| **Workflows** | Inspect plans, confirmations, progress, dependencies, results and recovery. Choose **Reuse** to start a new draft from a previous request. |
 | **Action History** | Filter and inspect permitted persisted business and workflow events. |
-| **Profile** | View account details and current permissions. |
+| **Team** | Admins can search members, manage invitations, assign roles and change sign-in access. |
+| **Profile** | Edit your display name, change your password, review permissions and sign out sessions. |
 
 **Ask IntentFlow** opens from the authenticated shell or with **Ctrl+K**. Suggested commands are grouped by business area and filtered by permissions and current context. Clicking one only fills the objective field. **Run objective** starts eligible work; **Preview plan** shows it first. Sensitive writes always stop for review and explicit confirmation.
+
+### Managing your profile
+
+Open **Account → Profile** (`/profile`) with any role. **Edit name** changes only your display name. **Your access** lists the permissions granted by your current role.
+
+- **Change password** requires your current password and a different new password of at least 12 characters and at most 72 UTF-8 bytes. After a successful change, sign in again on every device.
+- **Active sessions** lists the browser and platform, sign-in time and expiration for each session. Device labels are estimates based on the browser. Times appear in IST. Select **Refresh** to update the list.
+- Choose **Sign out** for one session or **Sign out other sessions** to keep only the current one. The account menu’s **Log out** ends the current session. If the API is unreachable, the browser clears its token and warns that server sign-out could not be confirmed.
+- The API checks the signed token against the account’s session list on each protected request. It keeps the last 20 sign-ins at most and rejects expired or removed entries. Closing a tab can leave its session listed until it expires or you end it.
+
+**Upgrade note** — Sessions created before this update have no server record. Users will need to sign in again once. The existing user collection supports these fields without a separate migration or new environment variables.
+
+### Password recovery and account email
+
+On the sign-in page, select **Forgot password?** and enter the email address for an active account. The server returns the same message for eligible and unknown addresses. A private link expires after 20 minutes. Allow one minute between requests. A new request after that interval replaces the previous link.
+
+Open the link while signed out, enter a different password and confirm it. The server consumes the link once, ends all sessions and sends a password-reset notification. Regular password changes and admin access changes also invalidate outstanding reset links.
+
+#### Connect a Gmail sender
+
+The server sends recovery links, reset confirmations and invitations through the [Gmail API](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send) over HTTPS. Only the sender account needs to authorize IntentFlow. No custom email domain or SMTP connection is required.
+
+1. Create a Google Cloud project and enable the Gmail API. Configure [Google Auth Platform](https://developers.google.com/workspace/guides/configure-oauth-consent) for your sender. For a personal Gmail address choose **External** and add the sender under **Audience → Test users**.
+2. Under **Data Access**, add `https://www.googleapis.com/auth/gmail.send`. Create a [Desktop app OAuth client](https://developers.google.com/workspace/gmail/api/quickstart/nodejs), download its JSON and save it as `server/gmail-client.json`. Keep the JSON and `server/.env` private.
+3. From the repository root, run `npm --prefix server run gmail:setup`. Open the local link printed in your terminal within five minutes. Choose the Gmail sender and allow the identity, email address and send permissions. The setup command uses a local callback to save the verified sender and OAuth settings in `server/.env`. It sends no messages.
+4. Restart the backend. Set `CLIENT_URL` to the frontend origin. When deploying, copy the four Gmail settings below into **Environment** on the Render API service and set `CLIENT_URL=https://intent-flow-os.vercel.app`. Keep Gmail credentials out of the frontend and Vercel.
+5. Test **Forgot password?** with an active account whose inbox you control. The recovery request returns before the provider responds. Delivery runs in the API process without a persistent queue. If delivery fails, wait at least a minute before requesting a new link.
+
+Google [expires refresh tokens after seven days](https://developers.google.com/identity/protocols/oauth2#expiration) for External apps in Testing with Gmail send permissions. Reauthorize with the setup command and refresh the server settings if required. For longer use, review Google's publishing and verification requirements for your app.
+
+With email disabled, password recovery displays an availability message and admins can share invitation links manually.
+
+### Managing team access
+
+Sign in as an admin and open **Account → Team** (`/users`). Choose **Add member**, enter the name and email, and select Employee, Manager or Admin. Employee is the default.
+
+- **Create invitation link** gives you a single-use link to share privately. After creating or replacing a link, you can choose **Email invitation** when delivery is enabled. The admin can always copy the link. The recipient opens the link while signed out, enters the invited email and chooses a password. This works with public registration disabled. The link expires in 48 hours. **Manage** lets you replace or revoke it. A replacement invalidates the old link.
+- **Set a password now** creates an active account immediately. Passwords must contain at least 12 characters and fit within 72 UTF-8 bytes.
+- **Manage** lets you review and confirm a member’s role or sign-in status. You cannot change your own access. Existing sessions stop working on the next authenticated request, including after reactivation.
+- **Action History** records the actor, affected account ID and access changes. Filter by `user.access.update` for role and sign-in changes or `user.invite.accept` for accepted invitations. The API commits account changes and their audit events in the same database transaction.
+
+### Creating an order
+
+1. As an admin or manager, open **Orders → New order**. Search for an active customer by name or customer code.
+2. Search active products by name or SKU. Add up to 25 distinct products and adjust quantities. The form shows available units and recalculates line totals.
+3. Select a payment method. Optional discount, shipping and tax amounts are in rupees and default to zero. The discount cannot exceed the merchandise subtotal.
+4. Choose **Review order**, check the quantities and total, then choose **Create order**. The order opens in the details panel. Both the order and payment start as pending. This form does not collect payment. Delivery requires a paid order.
+
+The server reads prices from the catalog and stores historical item snapshots. If an item changes during review, check its updated price and availability before resubmitting. Order creation, stock deductions and the creation audit entry commit together. An admin cancelling an eligible order restores the units deducted at creation. Older records without a stock deduction leave inventory unchanged.
+
+`POST /api/orders` requires `orders:create`, `orders:read`, `customers:read` and `inventory:read`. Supply a UUID `idempotencyKey`, `customerId`, `paymentMethod` and an `items` array with `productId`, `expectedVersion` and `quantity`. Optional `taxPaise`, `shippingPaise` and `discountPaise` are whole paise. Retrying an identical request with the same account and key returns the existing order.
+
+### Managing the product catalog
+
+In **Inventory**, admins and managers can choose **Add product**, enter prices in rupees with up to two decimal places, and review the opening quantity and reorder level before creating the product. SKUs are unique and stored in uppercase.
+
+Open a product and choose **Edit product** to change its details, selling price, unit cost or reorder level. Leave unit cost blank to keep the current cost private and unchanged. SKUs stay fixed after creation. Use **Update stock** for subsequent quantity changes. If another user changes the product, reload its latest version before trying again.
+
+The catalog endpoints are `POST /api/products` and `PATCH /api/products/:id`. Both require `inventory:read` and `inventory:manage_catalog`. API prices use integer paise. Edits require the current `expectedVersion` and accept only changed catalog fields.
+
+### Saved requests
+
+Open **Ask IntentFlow** with **Ctrl+K** or **Cmd+K**. Enter an objective and choose **Save request**. Expand **Saved requests** to load an editable draft or remove an entry. Each account can save up to 25 distinct requests. Keep contact details out of saved text.
+
+**Reuse** in Workflows and saved requests both copy the text only. Check the current workspace and selection before you choose **Preview plan** or **Run objective**. The app checks permissions again and asks for fresh confirmation where required. Previous results, approvals and selected records stay with the original workflow.
 
 ### Representative objectives
 
@@ -96,11 +162,14 @@ MongoDB contains seven principal collections: `users`, `products`, `customers`, 
 | Capability | Admin | Manager | Employee |
 | --- | --- | --- | --- |
 | Read dashboard, orders, and inventory | Yes | Yes | Yes |
+| Create orders | Yes | Yes | No |
+| Create products and edit catalog details | Yes | Yes | No |
 | Update orders or stock | Yes | Yes | No |
 | Cancel orders | Yes | No | No |
 | Read customer profiles | Yes | Yes | Limited by field and action |
 | Generate reports | Yes | Yes | No |
 | Run permitted intents | Yes | Yes | Yes |
+| Create accounts, manage invitations and change access | Yes | No | No |
 | Read all users' workflows, reports, or audit events | Yes | No | No |
 
 These are broad role summaries; the API also checks exact permissions and resource ownership. Passwords are hashed with bcrypt. HS256 access tokens have issuer, audience, expiry, and unique ID; protected requests reload the current user, so role changes and deactivation take effect. The client keeps its access token in `sessionStorage`. Registration is disabled by default. The API uses exact-origin CORS, Helmet, request limits, rate limiting, no-store API responses, and sanitized server errors.
@@ -110,7 +179,7 @@ These are broad role summaries; the API also checks exact permissions and resour
 ### Requirements
 
 - Node.js **22.17.1 or later within version 22** and npm 10. Verification used Node.js 22.17.1 and npm 10.9.2.
-- A reachable local MongoDB or Atlas database. Use synthetic demo data; use a **separate disposable database** for tests that write.
+- A reachable MongoDB database. Team changes, order creation and stock returns require transactions, available on Atlas or a local replica set. Use a **separate disposable database** for tests that write.
 - Two terminals, one for the API and one for the SPA.
 
 ### 1. Server
@@ -146,6 +215,7 @@ The seed commands are manual and guarded. Only run them against a database you i
 | Variable | Location and meaning |
 | --- | --- |
 | `MONGODB_URI`, `MONGODB_DB_NAME` | Server only; private MongoDB connection and selected database. |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER` | Optional server-only credentials and sender address generated by `gmail:setup`. Configure all four to enable email. |
 | `JWT_SECRET` | Server only; unique secret of at least 32 bytes. |
 | `CLIENT_URL` | Server; exact frontend origin, without a path. Production requires HTTPS. |
 | `NODE_ENV`, `PORT` | Server; `production` on hosting and platform-provided port. |
@@ -172,9 +242,11 @@ Run commands from their package directories.
 | `client` | `npm run build` | Production bundle. |
 | `client` | `npm audit --audit-level=low` | Dependency audit. |
 
-The full isolated backend suite needs `STEP11_TEST_MONGODB_URI` pointing to a disposable local database. Do **not** point it to the ordinary demo database; integration tests create and clean up records.
+For the full backend suite, set `STEP11_TEST_MONGODB_URI`, `ORDER_TEST_MONGODB_URI` and `USER_TEST_MONGODB_URI` to the loopback URI of a disposable local MongoDB replica set, such as `mongodb://127.0.0.1:28974/`. Integration tests create and drop their own databases. Keep these variables separate from your regular database configuration.
 
-**Last local result, December 8, 2026:** 255/255 backend tests passed with disposable MongoDB, 50/50 frontend tests passed, frontend lint/build passed, and both audits reported zero vulnerabilities. The ordinary synthetic database passed connectivity and read-only inspection: 3 users, 50 products, 40 customers, 300 orders, 87 workflows, 982 action logs, and 9 reports. Local API `/api/health` and `/api/ready` returned 200. A built Vite preview served SPA routes and proxied `/api/health`; configured-origin CORS was allowed and an unrelated origin was not. The final initial JS chunk was 430.08 kB (138.13 kB gzip).
+**Local verification on December 31, 2026** covered all 284 backend and 74 frontend tests, lint and the production build. Chrome checks against a disposable replica set covered account creation, invitation acceptance, access changes, Action History, restricted navigation, display-name edits, individual and bulk session sign-out, password changes and signing back in at desktop and mobile widths. Recovery and invitation delivery were tested with a simulated email provider.
+
+**Earlier release checks on December 8, 2026** — 255/255 backend tests passed with disposable MongoDB, 50/50 frontend tests passed, frontend lint/build passed, and both audits reported zero vulnerabilities. The ordinary synthetic database passed connectivity and read-only inspection: 3 users, 50 products, 40 customers, 300 orders, 87 workflows, 982 action logs, and 9 reports. Local API `/api/health` and `/api/ready` returned 200. A built Vite preview served SPA routes and proxied `/api/health`; configured-origin CORS was allowed and an unrelated origin was not. The final initial JS chunk was 430.08 kB (138.13 kB gzip).
 
 **Hosted HTTP checks, December 8, 2026:** The Vercel `/login` route returned HTTP 200. Its built JavaScript points to `https://intentflow-os.onrender.com/api`. Render `/api/health` returned HTTP 200, `/api/ready` returned HTTP 200 with `database.status=connected`, and an OPTIONS preflight from `https://intent-flow-os.vercel.app` returned HTTP 204 with that exact `Access-Control-Allow-Origin`. These checks establish routing, configuration, and database connectivity; they do not establish that login, authorized workflows, downloads, or browser state verification succeed on the hosted app.
 
@@ -205,7 +277,7 @@ A short submission video can use the same sequence. Provide the verified public 
 
 ## Public deployment and remaining checks
 
-GitHub `main` contains the release candidate. The [Vercel frontend](https://intent-flow-os.vercel.app/login) and [Render API](https://intentflow-os.onrender.com/api/health) are publicly reachable, and the API reports its MongoDB connection ready. [render.yaml](render.yaml) records the prepared API settings and [client/vercel.json](client/vercel.json) records the SPA build and rewrite. The Render service was configured through its Web Service form. The frontend build uses `VITE_API_URL=https://intentflow-os.onrender.com/api`; Render permits `CLIENT_URL=https://intent-flow-os.vercel.app`. Gemini and automatic seeding were disabled in the prepared configuration; check the actual Render dashboard values before relying on those settings.
+The frontend is [intent-flow-os.vercel.app](https://intent-flow-os.vercel.app/login), and the API is [intentflow-os.onrender.com](https://intentflow-os.onrender.com/api/health). [render.yaml](render.yaml) specifies the API build, health check, production flags, Gemini, and server-only secret names. [client/vercel.json](client/vercel.json) specifies the SPA rewrite. Set Vercel `VITE_API_URL` to `https://intentflow-os.onrender.com/api` and Render `CLIENT_URL` to `https://intent-flow-os.vercel.app`. Add `GEMINI_API_KEY` in Render to enable live Gemini calls. Add all four `GMAIL_*` values there to enable account email. Keep `SEED_DEMO_USERS=false` and public registration disabled. After pushing, check Vercel's latest deployment and Render's `/api/health` and `/api/ready` endpoints; the free Render service can take time to wake from idle.
 
 Before sharing the app as a verified hackathon submission:
 
@@ -223,7 +295,7 @@ Before sharing the app as a verified hackathon submission:
 - Receipts cover supported stock, order, customer, and report effects. They do not make workflow, audit, and business records one atomic transaction or guarantee universal exactly-once execution.
 - The API executes workflows in process. The demo is not a distributed worker platform. Missing evidence after an interrupted write stays uncertain.
 - The synthetic dataset represents recorded business facts. Real payment, refund, fulfillment, and external CRM integrations are outside this hackathon demo.
-- Saved workflows, reusable templates, favourites, undo/compensating actions, and voice input were deliberately deferred.
+- Saved requests cover reusable text. Parameterized workflow templates, undo and voice input remain open.
 - The public app and API pass basic hosted HTTP, database-readiness, and CORS checks. Authenticated hosted workflows, downloads, account switching, and the official submission remain unverified.
 
 Source repository: <https://github.com/SahilVijaySingh28/IntentFlow-OS>. GitHub `main` includes the extended release candidate through pull request #1.
